@@ -23,7 +23,7 @@
 
 #pragma once
 
-/* Modified for this firmware (2026): DEFAULT_CHANNEL 26, ZCL_CLUSTER_NUM_MAX 16, ZCL_REPORTING_TABLE_NUM 16, APS_GROUP_TABLE_NUM 16. */
+/* Modified for this firmware (2026): DEFAULT_CHANNEL 26, ZCL_CLUSTER_NUM_MAX 16, ZCL_REPORTING_TABLE_NUM 16, ZCL_SCENE_TABLE_NUM 60, APS_GROUP_TABLE_NUM 16. */
 /**
  *  @brief  Working channel
  *          Valid value: 11 ~ 26
@@ -60,7 +60,7 @@
  *  @brief  ZCL: maximum number for zcl scene table
  *
  */
-#define	ZCL_SCENE_TABLE_NUM						8
+#define	ZCL_SCENE_TABLE_NUM						60
 
 
 /**

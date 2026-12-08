@@ -33,7 +33,7 @@ functions the firmware replaces, whose definitions are weakened in
 
 ## Modified files
 
-21 files differ from commit `0517062`. Each carries a "Modified for this
+22 files differ from commit `0517062`. Each carries a "Modified for this
 firmware (2026)" notice, as section 4(b) of the licence requires. To see a
 change in full, compare the file with Telink's repository at commit
 `0517062` (directory `tl_zigbee_sdk/`), ignoring the line padding at the
@@ -43,8 +43,9 @@ Configuration:
 
 - `apps/sampleLight/app_cfg.h` — watchdog enabled (`MODULE_WATCHDOG_ENABLE` 1).
 - `apps/sampleLight/stack_cfg.h` — default channel 26 (SDK 20); up to 16 ZCL
-  clusters (SDK 11), 16 reporting entries (SDK 4) and 16 APS group entries
-  (SDK 8).
+  clusters (SDK 11), 16 reporting entries (SDK 4), 16 APS group entries
+  (SDK 8) and 60 scene entries (SDK 8), the size `zcl_scene.h` and the
+  firmware's scene code use.
 - `apps/sampleLight/version_cfg.h` — app build 0, stack release 3.6 build 7,
   image type 0x0c; `FILE_VERSION` is therefore 0x10003607.
 - `zigbee/common/includes/zb_config.h` — one network scan attempt (SDK 2), no
@@ -63,9 +64,16 @@ Code and declarations:
 - `proj/drivers/drv_gpio.c` — the GPIO interrupt handler list head sits in
   its own `.bss` section and is also exported as `gpioIrqHandlerQ_list`, for
   the firmware's replacement GPIO interrupt handlers.
-- `proj/drivers/drv_nv.c` — `nv_resetToFactoryNew()` resets only NV modules
-  0-2 (ZB_INFO, ADDRESS_TABLE, APS); the ZCL, OTA, APP and KEYPAIR modules
-  keep their contents. The SDK resets every module except NWK_FRAME_COUNT.
+- `proj/drivers/drv_flash.c` — `flash_write()` and `flash_erase()` ignore a
+  range that reaches past the end of the flash, which a 512 KB part would
+  otherwise fold back onto address 0.
+- `proj/drivers/drv_nv.c` — a new item is admitted only if it fits the
+  sector from its 4-byte aligned start to its end (the SDK checked the
+  unaligned end of the previous item, which let an item end up to 3 bytes
+  past the sector: on this outlet, at 0x80000, which is flash address 0);
+  `nv_write_item()` refuses an item that would cross the sector end; the
+  previous copy of an item is invalidated only after the new one was
+  written successfully.
 - `proj/drivers/drv_nv.h` — on 512 KB flash, NV module ids above
   `NV_MODULE_KEYPAIR` (the firmware's own modules) start at 0x74000.
 - `zigbee/aps/aps_group.c` — `aps_group_entry_num` sits in its own `.bss`
@@ -87,8 +95,7 @@ Code and declarations:
     (after `bdbFindBindSuccessCb` in `bdb_appCb_t`) is called with the
     endpoint;
   - finding and binding as target ends with status 11 (FINDORBIND_DONE)
-    instead of SUCCESS, and stops without clearing `identifyTimer` when the
-    Identify Time attribute cannot be read;
+    instead of SUCCESS;
   - commissioning status values from PARENT_LOST upwards are two higher than
     in `bdb.h` (13, 14, 15);
   - when starting network steering leaves BDB idle, NO_NETWORK is reported to
@@ -97,10 +104,9 @@ Code and declarations:
   section and its buffer array is also exported as `zb_bufPool`; a
   compile-time check holds that layout.
 - `zigbee/mac/mac_phy.c` — `rf_edDetect()` is global instead of static.
-- `zigbee/zcl/zcl.c` — `zcl_analogDataType()` also treats boolean, bitmap and
-  enum types as analog, so reporting checks them against a reportable
-  change instead of reporting them on the interval alone;
-  `zcl_getAttrSize()` sizes an array like a string (first byte + 1);
+- `zigbee/zcl/zcl.c` — `zcl_getAttrSize()` sizes an array as the ZCL
+  encodes it (element type, 2-byte count, elements); Configure Reporting's
+  counting pass skips no reportable-change field for a discrete type;
   `zcl_cmdHandler()` marks every reporting entry with whether the command
   was addressed to this device rather than to a group or a broadcast.
 - `zigbee/zcl/zcl.h` — `reportCfgInfo_t` has the firmware's 40-byte layout:

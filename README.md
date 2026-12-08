@@ -9,9 +9,7 @@ close enough.
 
 Source for the Zigbee smart-outlet firmware (Telink TLSR825x, TC32 core),
 buildable with CMake or with a single Python script. Both builds produce the
-same `firmware.bin`: 187,384 bytes, SHA-256 in `firmware.sha256`.
-
-THIS IS A FLAWED FIRMWARE USABLE FOR STUDY PURPOSES! FOR PATCHED VERSION, SWITCH TO `master` BRANCH! 
+same `firmware.bin`; its SHA-256 is in `firmware.sha256`.
 
 ## Branches
 
@@ -21,9 +19,13 @@ THIS IS A FLAWED FIRMWARE USABLE FOR STUDY PURPOSES! FOR PATCHED VERSION, SWITCH
   like the factory firmware in the hardware tests but is not byte-identical
   to it; `build/` holds both images and explains the difference. Each
   library submodule is pinned to its `exact-1.0` tag.
-- **`master`** — the maintained version, where known issues get fixed and
-  the build stops depending on reproducing the factory image. At present it
-  is the same as `factory-original`.
+- **`master`** — the maintained version, with the factory firmware's
+  defects fixed: the NV overrun that overwrites flash byte 0 and bricks the
+  outlet after a power cycle, the scene table the SDK declared smaller than
+  the firmware uses it, and the defects found in the Zigbee stack (frame
+  counters, frame length checks, buffer overruns and leaks, CSMA-CA, network
+  formation), the drivers and the soft-float runtime. `firmware.sha256` and
+  `build/firmware.bin` are this branch's build.
 
 The Telink SDK sources in `external/SDK/` are Telink's commit `0517062`
 with the changes listed in `external/SDK/README.md`.
@@ -35,7 +37,6 @@ with the changes listed in `external/SDK/README.md`.
 ├── build.py                 the same build without CMake
 ├── environment.example.txt  template for environment.txt (machine-specific paths)
 ├── firmware.sha256          expected SHA-256 of firmware.bin
-├── ISSUES.md                known issues in the firmware and its libraries
 ├── COPYING.LESSER, COPYING  the licence of this repository's own sources (LGPL 3)
 ├── linker/firmware.ld       memory layout: every section at a fixed address
 ├── cmake/compile_flags.txt  compiler options for every unit
@@ -121,12 +122,13 @@ collect sources by globbing their own folders.
   objects and use the application's headers.
 - **Link order:** firmware objects, the whole of `libsdk.a`, then libzb,
   libdrv and libsoftfp searched as a group (they call one another).
-- **`linker/firmware.ld`** places every input section explicitly, by
-  `archive:member` for the libraries and by path under `src/` for the
-  firmware's objects, and every RAM variable at a fixed address. This is what
-  makes the image reproducible. The linker warns
-  `dot moved backwards before '.crc'` four times; that is expected (the
-  checksum word is placed by load address after the RAM sections).
+- **`linker/firmware.ld`** names every input section of the factory layout,
+  by `archive:member` for the libraries and by path under `src/` for the
+  firmware's objects, and keeps every RAM object at its factory offset;
+  patterns after each list collect any other code, data and variables. The
+  RAM code's size is computed, and the link fails rather than let RAM
+  objects overlap or leave less than 2 KB of stack. The comment at the top
+  of the file explains why the RAM offsets are kept.
 - **Post-link** (`tools/postlink.py`): drops leftover undefined symbol rows,
   writes the CRC word at the end of the image (`~crc32` of everything before
   it), and writes `.bin` and `.hex`.

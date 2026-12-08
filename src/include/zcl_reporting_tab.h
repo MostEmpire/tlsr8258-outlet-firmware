@@ -66,17 +66,17 @@ typedef struct {
 	u8  lastSeqNum;         /* +21 sequence number of the last report sent    */
 	u8  reportsLeft;        /* +22 must be non-zero to report; counts down    */
 	u8  lastCmdUnicast;     /* +23 set when the last ZCL command to reach this
-	                         * endpoint was addressed *to it* -- destination
-	                         * address mode 2 or 3, meaning short or extended
-	                         * address plus endpoint -- and the destination was
-	                         * not a reserved broadcast (dst_addr > 0xFFFB).
+	                         * endpoint was addressed *to it* -- any destination
+	                         * address mode but group (mode 1), so mode 0 counts
+	                         * too -- and the destination was not a reserved
+	                         * broadcast (dst_addr > 0xFFFB).
 	                         * Cleared for group and broadcast traffic, and for
 	                         * an entry that has never been addressed at all.
 	                         *
 	                         * The value is a boolean. zcl_cmdHandler computes
-	                         * it with `subs r0,#1; subs r3,r0,#1; sbcs r0,r3',
-	                         * which is (mode >= 2) written the way GCC writes
-	                         * it, and passes 0 outright for a broadcast.
+	                         * it as (mode != 1) -- `subs r0,#1; subs r3,r0,#1;
+	                         * sbcs r0,r3' in the image -- and passes 0 outright
+	                         * for a broadcast.
 	                         *
 	                         * Named twice before on partial evidence and wrong
 	                         * both times: skipStartJitter (round 123, from the

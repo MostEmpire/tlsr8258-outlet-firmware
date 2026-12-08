@@ -543,11 +543,15 @@ void reportAttrStartAll(void)
  * 0x7ec0: walk the table and start a report for any entry whose attribute has
  * moved by more than its configured reportable change.
  *
- * Only analogue types are checked -- zcl_analogDataType decides -- because a
- * "reportable change" has no meaning for a boolean or a string; those report on
- * the interval alone. When the change does exceed the threshold the current
- * value is copied into prevData, capped at the eight bytes prevData holds, and
- * the entry is restarted so the report goes out.
+ * As the ZCL specification has it, an analogue type (zcl_analogDataType)
+ * reports when it has moved by more than the reportable change, and a discrete
+ * type -- boolean, bitmap, enum, data -- reports on any change at all, since a
+ * reportable change has no meaning for it. A discrete value is compared with
+ * prevData directly, so only types of a fixed size that fits prevData's eight
+ * bytes are checked; strings and wider types report on the interval alone
+ * (and when the application calls zcl_reportAttrChanged). When a report is
+ * due the current value is copied into prevData, capped at the eight bytes
+ * prevData holds, and the entry is restarted so the report goes out.
  *
  * One thing to note about the failure path: when zcl_findAttribute cannot find
  * the attribute this **returns** rather than moving to the next entry, so a
@@ -562,6 +566,7 @@ void reportAttrChangeCheck(void)
 		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
 		zclAttrInfo_t *pAttrEntry;
 		u16 len;
+		bool changed;
 
 		if(!pEntry->used){
 			continue;
@@ -575,13 +580,19 @@ void reportAttrChangeCheck(void)
 
 		len = zcl_getAttrSize(pAttrEntry->type, pAttrEntry->data);
 
-		if(!zcl_analogDataType(pAttrEntry->type)){
+		if(zcl_analogDataType(pAttrEntry->type)){
+			changed = reportableChangeValueChk(pAttrEntry->type,
+			                                   pAttrEntry->data,
+			                                   pEntry->prevData,
+			                                   pEntry->reportableChange);
+		}else if(zcl_getDataTypeLen(pAttrEntry->type) != 0 &&
+		         len <= REPORTABLE_CHANGE_MAX_ANALOG_SIZE){
+			changed = (memcmp(pEntry->prevData, pAttrEntry->data, len) != 0);
+		}else{
 			continue;
 		}
 
-		if(reportableChangeValueChk(pAttrEntry->type, pAttrEntry->data,
-		                            pEntry->prevData,
-		                            pEntry->reportableChange)){
+		if(changed){
 			if(len > REPORTABLE_CHANGE_MAX_ANALOG_SIZE){
 				len = REPORTABLE_CHANGE_MAX_ANALOG_SIZE;
 			}

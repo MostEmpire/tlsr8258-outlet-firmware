@@ -9,9 +9,11 @@
  * catches up. Everything else in the range is application state that a reset is
  * meant to discard.
  *
- * Note the range does not start at zero. Modules 0 to 2 -- ZB_INFO, the address
- * table and APS -- are handled by nv_resetToFactoryNew, which this build cuts
- * down to three modules; see the drv_nv.c note in sdkbuild.py.
+ * Note the range does not start at zero: modules 0 to 2 -- ZB_INFO, the address
+ * table and APS -- are the stack's own and are left alone here. A factory reset
+ * (nv_resetToFactoryNew) clears those as well as these, and also skips only
+ * module 4. Neither touches the firmware's own modules above 7, such as the
+ * meter calibration in module 9.
  *
  * BYTE-EXACT since round 581 (44 bytes, was a 28-byte near miss). The note
  * above the function has the history.

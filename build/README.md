@@ -5,7 +5,7 @@ not committed. The files here are:
 
 | File | Size | SHA-256 | What it is |
 |---|---|---|---|
-| `firmware.bin` | 187,384 bytes | `009eb3c5e602f47c57e17ab4af7d6e93cf73acdd6b16c687a99ac3b35436a2b5` | this branch built from source; CMake and `build.py` both produce it, and `firmware.sha256` checks it |
+| `firmware.bin` | 188,420 bytes | `336c36a4fee06867a63189d5e36ed9c016b1081e4686b72468ea9993b7c308f2` | this branch built from source, with the factory firmware's defects fixed; CMake and `build.py` both produce it, and `firmware.sha256` checks it |
 | `firmware.hex` | — | — | the same image as Intel HEX |
 | `factory_original.bin` | 187,748 bytes | `8f001de6306f19f623d489b1c330cccd35a77b6e86d8aa0c7ff3731ba1ca5f12` | the outlet's original factory firmware, read out of a device's flash (0x00000–0x2DD63) |
 
@@ -13,23 +13,30 @@ not committed. The files here are:
 
 ## How the two images relate
 
-`firmware.bin` is the factory firmware rebuilt from the sources in this
-repository. It is not byte-identical to `factory_original.bin`:
+`firmware.bin` is built from the sources on this branch: the factory
+firmware's code with its defects fixed. The most important fix is the NV
+overrun: in the factory firmware, saving the application's state (on every
+relay switch) eventually writes one byte past the end of the flash, which
+wraps to address 0 and overwrites the first instruction; the outlet then no
+longer boots after its next power cycle. The other fixes are in the Zigbee
+stack, the drivers, the soft-float runtime and the SDK code (see the
+libraries' and `external/SDK/README.md`'s notes on behaviour).
 
-- the functions and data sit at different addresses (the link is the
-  source build's own), so nearly every call, pointer and table differs, and
-  the image is 364 bytes shorter;
-- 110 functions compile to different instructions from the same logic
-  (register allocation, scheduling, block order) — choices of the compiler,
-  not differences in what the code does.
+`firmware.bin` was tested on an outlet on the bench, powered by the
+programmer rather than mains:
 
-Both were flashed on the same outlet and tested side by side: joining and
-rejoining, attribute reports, discovery reads of every cluster, on/off
-control, a power cut with the relay on, and a 30-minute soak (with
-`firmware.bin`). They behaved the same, including the outlet's known
-defect: the NV storage overruns its area after enough state changes and the
-outlet stops booting after a later power cycle. The `master` branch is where
-that gets fixed.
+- it joins the network and reports at the usual rate, and every cluster
+  (Basic, On/Off, Electrical Measurement, Metering) answers discovery reads;
+- on/off commands from the coordinator switch it and are reported back;
+- 26 relay switches drove the NV state storage through two sector
+  changeovers, including the one where the factory firmware writes over
+  flash address 0: no record crossed a sector end and the first flash byte
+  stayed intact;
+- after that, it came back from power cuts and rejoined.
+
+On the bench the outlet switches its relay off again about a second after
+an "on" command; the factory firmware does the same there, most likely a
+protection reacting to the missing mains voltage (the meter reads 0 V).
 
 ## Flashing
 
@@ -38,6 +45,10 @@ Do not erase the sector at 0x76000: it holds the outlet's IEEE (MAC)
 address and calibration data, and erasing it gives the device a new random
 address for good. The NV area (network join, settings) is separate; writing
 the image keeps the outlet joined.
+
+An outlet that has run the factory firmware may already have its NV state
+storage close to the overrun. `firmware.bin` handles that state: its first
+saves move the storage to the other sector before an overrun can happen.
 
 ## Copyright
 

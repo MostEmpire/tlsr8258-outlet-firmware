@@ -158,9 +158,10 @@ void zcl_reportCfgInfoEntryUpdate(reportCfgInfo_t *pEntry, u8 endPoint, u16 prof
  * The parameter is a u8. The function opens by narrowing it with LSL #24 then
  * LSR #24, which is GCC truncating a wider value the caller computed -- writing
  * s8 gives ASR instead and is the one byte in thirty-two that does not match.
- * zcl_cmdHandler is the only caller. Round 139 decoded the value it passes:
- * `subs r0,#1; subs r3,r0,#1; sbcs r0,r3' is how GCC writes (mode >= 2), and a
- * frame sent to a reserved broadcast address passes plain zero. So the argument
+ * zcl_cmdHandler is the only caller. The value it passes is (mode != 1), any
+ * destination address mode but group -- `subs r0,#1; subs r3,r0,#1;
+ * sbcs r0,r3' in the image -- and a frame sent to a reserved broadcast
+ * address passes plain zero. So the argument
  * is a boolean -- was this command addressed to this endpoint directly -- and
  * every entry in use is stamped with it.
  */

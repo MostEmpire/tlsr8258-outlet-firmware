@@ -3,10 +3,10 @@
  * reports matches the factory firmware (see external/SDK/README.md).
  *
  * Modified for this firmware (2026; Apache License 2.0, section 4(b)):
- * zcl_analogDataType() also treats boolean, bitmap and enum types as
- * analog; zcl_getAttrSize() sizes an array like a string (first byte
- * + 1); zcl_cmdHandler() marks every reporting entry with whether the
- * command was addressed to this device (not group or broadcast).
+ * zcl_getAttrSize() sizes an array (element type, 2-byte count,
+ * elements); a configure reporting record for a discrete type carries
+ * no reportable change; zcl_cmdHandler() marks every reporting entry
+ * with whether the command was addressed to this device.
  */
 
 
@@ -317,7 +317,7 @@ _CODE_ZCL_ bool zcl_analogDataType(u8 dataType)
 {
 	switch(dataType)
 	{
-		case ZCL_DATA_TYPE_BOOLEAN: case ZCL_DATA_TYPE_BITMAP8: case ZCL_DATA_TYPE_BITMAP16: case ZCL_DATA_TYPE_BITMAP24: case ZCL_DATA_TYPE_BITMAP32: case ZCL_DATA_TYPE_BITMAP40: case ZCL_DATA_TYPE_BITMAP48: case ZCL_DATA_TYPE_BITMAP56: case ZCL_DATA_TYPE_BITMAP64: case ZCL_DATA_TYPE_ENUM8: case ZCL_DATA_TYPE_ENUM16: case ZCL_DATA_TYPE_UINT8:
+		case ZCL_DATA_TYPE_UINT8:
 		case ZCL_DATA_TYPE_UINT16:
 		case ZCL_DATA_TYPE_UINT24:
 		case ZCL_DATA_TYPE_UINT32:
@@ -365,8 +365,31 @@ _CODE_ZCL_ u16 zcl_getAttrSize(u8 dataType, u8 *pData)
 
 	if((dataType == ZCL_DATA_TYPE_LONG_CHAR_STR) || (dataType == ZCL_DATA_TYPE_LONG_OCTET_STR)){
 		dataLen = BUILD_U16(pData[0], pData[1]) + 2; //long string length + 2 for length field
-	}else if((dataType == ZCL_DATA_TYPE_CHAR_STR) || (dataType == ZCL_DATA_TYPE_OCTET_STR) || (dataType == ZCL_DATA_TYPE_ARRAY)){
+	}else if((dataType == ZCL_DATA_TYPE_CHAR_STR) || (dataType == ZCL_DATA_TYPE_OCTET_STR)){
 		dataLen = *pData + 1; //string length + 1 for length field
+	}else if(dataType == ZCL_DATA_TYPE_ARRAY){
+		/*
+		 * element type (1 byte) + number of elements (2 bytes) + the elements.
+		 * 0xffff elements is the invalid value and has no elements. Elements
+		 * have a fixed size, or are strings and are walked one by one; an
+		 * element type that is neither cannot be sized and counts as nothing.
+		 */
+		u8 elemType = pData[0];
+		u16 elemNum = BUILD_U16(pData[1], pData[2]);
+		u8 elemLen = zcl_getDataTypeLen(elemType);
+		u32 arrayLen = 3;
+
+		if(elemNum != 0xffff){
+			if(elemLen){
+				arrayLen += (u32)elemNum * elemLen;
+			}else if((elemType == ZCL_DATA_TYPE_CHAR_STR) || (elemType == ZCL_DATA_TYPE_OCTET_STR) ||
+					 (elemType == ZCL_DATA_TYPE_LONG_CHAR_STR) || (elemType == ZCL_DATA_TYPE_LONG_OCTET_STR)){
+				for(u16 i = 0; (i < elemNum) && (arrayLen <= 0xffff); i++){
+					arrayLen += zcl_getAttrSize(elemType, &pData[arrayLen]);
+				}
+			}
+		}
+		dataLen = (arrayLen > 0xffff) ? 0xffff : arrayLen;
 	}else if(dataType == ZCL_DATA_TYPE_STRUCT){
 		u8 itemNum = *pData;
 		dataLen += 2;
@@ -1714,8 +1737,6 @@ _CODE_ZCL_ zclCfgReportCmd_t *zcl_parseInCfgReportCmd(zclIncoming_t *pCmd)
 				pBuf += reportChangeLen;
 
 				dataLen += reportChangeLen;
-			}else{
-				pBuf++;
 			}
 		}else{
 			pBuf += 2;

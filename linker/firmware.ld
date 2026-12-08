@@ -3,10 +3,23 @@
 /*
  * firmware.ld -- the TLSR8258 outlet firmware layout.
  *
- * Every input section is placed explicitly, in flash order, and every RAM
- * object at a fixed address. Library sections are named as archive:member,
- * the firmware's own objects by their path under src/; the patterns end in
- * `.o*' so that CMake's `.obj' and the Python build's `.o' both match.
+ * Vectors and RAM code from flash address 0 (copied to RAM at boot), then
+ * .text and .rodata, then the .data image; .data and .bss in RAM after the
+ * RAM code, as in the Telink SDK's boot_8258.link.
+ *
+ * The RAM code's size is computed, as in the SDK; if it grows, .text, .data
+ * and .bss move up with it and keep their layout.
+ *
+ * The KEEP() lists name every section of the factory layout: they decide
+ * which functions run from RAM, and every RAM object keeps its factory
+ * offset. The offsets matter: some tables are declared smaller than the code
+ * uses them, and the space after them in this layout is their real storage.
+ * A RAM object that grows past the next offset fails the link. The patterns
+ * after each list collect everything the lists do not name, so new code, data
+ * and variables go after the listed ones. Library sections are named as
+ * archive:member, the firmware's own objects by their path under src/; the
+ * patterns end in `.o*' so that CMake's `.obj' and the Python build's `.o'
+ * both match.
  */
 ENTRY(__start)
 SECTIONS
@@ -40,10 +53,11 @@ SECTIONS
     KEEP(*libdrv.a:rf_drv.c.o*(.ram_code.rf_trx_state_set))
     KEEP(*libdrv.a:rf_drv.c.o*(.ram_code.rf_tx_pkt))
     KEEP(*libdrv.a:timer.c.o*(.ram_code.sleep_us))
+    KEEP(*(.vectors .vectors.*))
+    *(.ram_code .ram_code.*)
     . = ALIGN(256);
   }
-  ASSERT(SIZEOF(.ram_code) <= 0x1400, "RAM code exceeds original region")
-  .text 0x1400 : {
+  .text ALIGN(256) : {
     KEEP(*libsdk.a:div_mod.S.o*(.text))
     KEEP(*libsoftfp.a:divsf3.c.o*(.text.__divsf3))
     KEEP(*libsoftfp.a:eqsf2.c.o*(.text.__nesf2))
@@ -1231,6 +1245,7 @@ SECTIONS
     KEEP(*libsdk.a:bdb.c.o*(.text.bdb_binding.clone.2))
     KEEP(*libsdk.a:zcl_scene.c.o*(.text.zcl_scenesSave))
     KEEP(*libsdk.a:zdp.c.o*(.text.zdp_txCnfCb))
+    *(.text .text.*)
   }
   .rodata ALIGN(4) : {
     KEEP(*/src/app/app_base64.c.o*(.rodata.appBase64DecodeTable))
@@ -1309,10 +1324,11 @@ SECTIONS
     KEEP(*libsdk.a:zdp.c.o*(.rodata.zdoIncluster))
     KEEP(*libsdk.a:zdp.c.o*(.rodata.zdoSd))
     KEEP(*libsdk.a:zdp.c.o*(.rodata.zdoOutCluster))
+    *(.rodata .rodata.*)
     . = ALIGN(4);
   }
   _dstored_ = LOADADDR(.rodata) + SIZEOF(.rodata);
-  .data 0x841d00 : AT(_dstored_) {
+  .data 0x840900 + SIZEOF(.ram_code) : AT(_dstored_) {
     FILL(0);
     . = 0x0;
     KEEP(*libsdk.a:zcl_zll_commissioning.c.o*(.data.g_nwkTouchlinkCb))
@@ -1465,8 +1481,10 @@ SECTIONS
     . = 0x408;
     KEEP(*libdrv.a:pm.c.o*(.data.tl_24mrc_cal))
     . = 0x40c;
+    *(.data .data.*)
+    . = ALIGN(4);
   }
-  .bss 0x842110 (NOLOAD) : {
+  .bss MAX(ADDR(.data) + 0x410, ALIGN(4)) (NOLOAD) : {
     . = 0x0;
     KEEP(*libsdk.a:cstartup_8258.S.o*(.bss))
     . = 0x180;
@@ -1874,11 +1892,13 @@ SECTIONS
     . = 0x6534;
     KEEP(*libdrv.a:efuse.c.o*(.bss.pm_curr_stack))
     . = 0x6538;
+    *(.sbss .sbss.* .bss .bss.* COMMON)
+    . = ALIGN(4);
   }
-  _ramcode_size_align_256_ = 0x1400;
+  _ramcode_size_align_256_ = SIZEOF(.ram_code);
   _ramcode_size_div_16_align_256_ = _ramcode_size_align_256_ / 16;
   _ramcode_size_div_256_ = _ramcode_size_align_256_ / 256;
-  _rstored_ = 0x1400;
+  _rstored_ = ADDR(.text);
   _ictag_start_ = 0x840000 + _ramcode_size_align_256_;
   _ictag_end_ = _ictag_start_ + 0x100;
   _start_data_ = ADDR(.data);
@@ -1894,5 +1914,6 @@ SECTIONS
   .crc _custom_stored_ : { LONG(0); }
   _bin_size_ = ADDR(.crc) + SIZEOF(.crc);
   ASSERT(_bin_size_ <= 0x34000, "Image reaches original NV region")
+  ASSERT(_end_bss_ + 0x800 <= _stack_end_, "Less than 2 KB left for the stack")
   /DISCARD/ : { *(.ARM.attributes) *(.comment) *(.debug*) }
 }

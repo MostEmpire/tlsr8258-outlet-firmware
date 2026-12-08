@@ -3,11 +3,11 @@
  * reports matches the factory firmware (see external/SDK/README.md).
  *
  * Modified for this firmware (2026; Apache License 2.0, section 4(b)):
- * nv_resetToFactoryNew() resets only NV modules 0-2 (ZB_INFO,
- * ADDRESS_TABLE, APS) instead of every module but NWK_FRAME_COUNT;
- * ZCL, OTA, APP and KEYPAIR data survive a factory reset.
+ * nv_flashWriteNew() checks that a new item fits from the 4-byte
+ * aligned position it is written at, and invalidates the previous copy
+ * only after the new one is written; nv_write_item() refuses an item
+ * that would end past its sector.
  */
-
 
 
 
@@ -145,6 +145,13 @@ nv_sts_t nv_write_item(u16 id, u8 itemId, u8 opSect, u16 opItemIdx, u16 len, u8 
 	}else{
 		flash_read(idxStartAddr + (opItemIdx - 1)*sizeof(nv_info_idx_t), sizeof(nv_info_idx_t), (u8*)&idxInfo);
 		offset = ((idxInfo.offset + idxInfo.size + 3) & (~0x03));
+	}
+
+	/* the whole item (header and payload) must lie inside the sector; the
+	 * last sector of a module ends at the end of flash, and a write past
+	 * it would wrap around to the start of flash */
+	if(offset + ITEM_TOTAL_LEN(len) > MODULE_SECT_END(id, opSect)){
+		return NV_NOT_ENOUGH_SAPCE;
 	}
 	idxInfo.usedState = ITEM_FIELD_OPERATION;
 	idxInfo.size = len + sizeof(itemHdr_t);
@@ -288,8 +295,11 @@ nv_sts_t nv_flashWriteNew(u8 single, u16 id, u8 itemId, u16 len, u8 *buf){
 	ret = nv_index_read(id, ITEM_FIELD_IDLE, len, opSect, idxTotalNum, &wItemIdx);
 	if(ret == NV_SUCC){
 		flash_read(idxStartAddr + wItemIdx * sizeof(nv_info_idx_t), sizeof(nv_info_idx_t), (u8 *)idxInfo );
+		/* the new item starts at the next 4-byte boundary after the last one
+		 * (see nv_write_item); if it does not end inside the sector from there,
+		 * switch to the other sector and compact */
 		if((wItemIdx == idxTotalNum - 1) ||
-				(idxInfo[0].offset + idxInfo[0].size + ITEM_TOTAL_LEN(len)) > MODULE_SECT_END(id, opSect)){
+				((((idxInfo[0].offset + idxInfo[0].size + 3) & (~0x03)) + ITEM_TOTAL_LEN(len)) > MODULE_SECT_END(id, opSect))){
 			sectorUpdate = 1;
 		}else{
 			wItemIdx += 1;
@@ -354,9 +364,9 @@ nv_sts_t nv_flashWriteNew(u8 single, u16 id, u8 itemId, u16 len, u8 *buf){
 	/* sector is full, and then need write in the another sector */
 	ret = nv_write_item(id, itemId, opSect, wItemIdx, len, buf, FALSE);
 
-	/* the last item set as invalid */
+	/* the last item set as invalid, once the new one has been written */
 	idxStartAddr = MODULE_IDX_START(id, opSect);
-	if(deleteItemEn){
+	if(deleteItemEn && (ret == NV_SUCC)){
 		u8 staOffset = OFFSETOF(nv_info_idx_t, usedState);
 		idxInfo[0].usedState = ITEM_FIELD_INVALID;
 		flash_write(idxStartAddr+deleteIdx*sizeof(nv_info_idx_t)+staOffset, 1, &(idxInfo[0].usedState));
@@ -585,7 +595,7 @@ nv_sts_t nv_resetToFactoryNew(void){
 		nv_facrotyNewRstFlagSet();
 	}
 
-	foreach(i, 3){
+	foreach(i, NV_MAX_MODULS){
 		if(i != NV_MODULE_NWK_FRAME_COUNT){
 			nv_resetModule(i);
 		}

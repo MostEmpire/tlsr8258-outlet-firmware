@@ -1,16 +1,16 @@
 [submodule "external/tc32-common"]
 	path = external/tc32-common
 	url = ../tc32-common
-	branch = factory-original
+	branch = master
 [submodule "external/libzb"]
 	path = external/libzb
 	url = ../libzb
-	branch = factory-original
+	branch = master
 [submodule "external/libdrv"]
 	path = external/libdrv
 	url = ../libdrv
-	branch = factory-original
+	branch = master
 [submodule "external/libsoftfp"]
 	path = external/libsoftfp
 	url = ../libsoftfp
-	branch = factory-original
+	branch = master

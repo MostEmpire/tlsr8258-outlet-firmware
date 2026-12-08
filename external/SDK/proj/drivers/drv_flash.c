@@ -1,9 +1,9 @@
 /* Lines 1-22 are padding, so that __LINE__ in this file's error reports matches the factory firmware (see external/SDK/README.md). */
-
-
-
-
-
+/*
+ * Modified for this firmware (2026; Apache License 2.0, section 4(b)):
+ * flash_write() and flash_erase() do nothing for an address range that
+ * does not lie inside the flash.
+ */
 
 
 
@@ -46,7 +46,19 @@
 #include "../tl_common.h"
 
 
+/* end of the flash; the chip ignores the address bits above it, so an
+ * access past the end would wrap around to the start of flash */
+#if FLASH_CAP_SIZE_1M
+#define FLASH_END_ADDR			0x100000
+#else
+#define FLASH_END_ADDR			0x80000
+#endif
+
 void flash_write(u32 addr, u32 len, u8 *buf){
+	if((len > FLASH_END_ADDR) || (addr > FLASH_END_ADDR - len)){
+		return;
+	}
+
 #if (MODULE_WATCHDOG_ENABLE)
 	drv_wd_clear();
 #endif
@@ -63,6 +75,10 @@ void flash_read(u32 addr, u32 len, u8 *buf){
 }
 
 void flash_erase(u32 addr){
+	if(addr >= FLASH_END_ADDR){
+		return;
+	}
+
 #if (MODULE_WATCHDOG_ENABLE)
 	drv_wd_clear();
 #endif

@@ -196,10 +196,20 @@ const zclAttrInfo_t timeAttrTbl[] __attribute__((aligned(4))) = {
 	  (u8 *)&zcl_attr_global_clusterRevision },
 };
 
+/*
+ * The schedule and alternating attributes are stored as a length byte followed
+ * by that many bytes (appTuyaEcho_t), which is the encoding of an octet string;
+ * the ZCL array encoding (element type, two-byte count, elements) is not what
+ * they hold, so they are typed as octet strings.
+ */
+#ifndef ZCL_DATA_TYPE_OCTET_STR
+#define ZCL_DATA_TYPE_OCTET_STR  0x41   /* zigbee/zcl/zcl_const.h */
+#endif
+
 const zclAttrInfo_t tuyaAttrTbl[] __attribute__((aligned(4))) = {
-	{ 0xd001, ZCL_DATA_TYPE_ARRAY, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
+	{ 0xd001, ZCL_DATA_TYPE_OCTET_STR, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  tuyaCluster_attr_d001 },
-	{ 0xd002, ZCL_DATA_TYPE_ARRAY, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
+	{ 0xd002, ZCL_DATA_TYPE_OCTET_STR, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  tuyaCluster_attr_d002 },
 	{ 0xfffd, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ,
 	  (u8 *)&zcl_attr_global_clusterRevision },
