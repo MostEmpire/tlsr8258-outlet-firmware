@@ -1,0 +1,36 @@
+# SDK definitions that src/sdk_overrides replaces. The SDK library is built
+# with these weakened (objcopy --weaken-symbols), so the firmware's strong
+# definitions take their place at link time.
+aps_group_entry_num_get
+bdb_findBindMatchClusterSet
+bdb_networkSteerStart
+bdb_networkTouchLinkStart
+bdb_zdoStartDevCnf
+drv_gpio_irq_handler
+drv_gpio_irq_risc0_handler
+drv_gpio_irq_risc1_handler
+drv_platform_init
+ev_buf_init
+ev_timer_init
+rf802154_tx
+rf_init
+rf_paShutDown
+rf_performCCA
+rf_rx_irq_handler
+rf_setTrxState
+rf_startED
+rf_tx_irq_handler
+zb_ret_t
+zb_sta_e
+zcl_group_register
+zcl_rx_handler
+zcl_scene_addSceneEntry
+zcl_scene_clearEntry
+zcl_scene_copySceneEntry
+zcl_scene_findAllSceneByGroup
+zcl_scene_findEntry
+zcl_scene_register
+zcl_scene_removeAllSceneEntry
+zcl_scene_removeSceneEntry
+zcl_scene_updateSceneCntAttr
+zcl_sendInterPANCmd

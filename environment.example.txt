@@ -1,0 +1,25 @@
+# Machine-specific settings for a TC32 build. Copy this file to
+# environment.txt in the top directory of the project you build (the
+# firmware, or a library built on its own) and set the paths for your
+# machine. environment.txt is not committed.
+#
+# Read by cmake/environment.cmake and by tools/fwenv.py. One NAME=VALUE per
+# line; forward slashes; no quotes, even around spaces. An environment
+# variable of the same name (or, for CMake, -DNAME=VALUE) overrides the file;
+# TC32_ENVIRONMENT_FILE names a different file.
+
+# Telink TC32 cross toolchain (GCC 4.5.1-tc32): tc32-elf-gcc, -ld, -ar, ...
+# It comes with Telink's IDE for the TLSR8 series (the opt/tc32 folder).
+TC32_TOOLCHAIN_DIR=C:/TelinkSDK/opt/tc32/bin
+
+# MSYS runtime DLLs the TC32 binaries load (msys-1.0.dll etc.). Prepended to
+# PATH for every toolchain call; tc32-elf-ld does not start without it.
+TC32_RUNTIME_DIR=C:/TelinkSDK/bin
+
+# The compiler version the code was verified with. A different GCC builds
+# working code but not the same objects, so the build stops on a mismatch.
+TC32_GCC_VERSION=4.5.1
+
+# Python 3.8+ for the tool launcher, the post-link step and the Python build.
+# Optional for CMake: without it, the first python3/python on PATH is used.
+PYTHON_EXECUTABLE=C:/Python312/python.exe

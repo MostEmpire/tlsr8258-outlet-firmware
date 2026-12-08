@@ -1,0 +1,15 @@
+# SDK include directories, relative to external/SDK, in search order.
+apps/common
+apps/sampleLight
+platform
+proj/common
+proj
+zigbee/common/includes
+zigbee/zbapi
+zigbee/bdb/includes
+zigbee/gp
+zigbee/zcl
+zigbee/ota
+zigbee/wwah
+zbhci
+.

@@ -1,0 +1,5 @@
+# Units compiled with -fno-section-anchors in addition to the common flags.
+proj/drivers/drv_timer.c
+proj/os/ev_timer.c
+zigbee/common/zb_config.c
+zigbee/zcl/zcl.c

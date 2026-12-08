@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2026 The tlsr8258-outlet-firmware authors.
+# Compiler options for every unit, C and assembler alike, in order.
+# Read by CMakeLists.txt (TC32_COMPILE_FLAGS_FILE) and by build.py; one option
+# per line. The libraries are compiled with these options too.
+# These are the Telink SDK's sampleLight_8258 settings plus -fno-common, which
+# gives every global its own .bss section so the linker script can place it.
+-O2
+-ffunction-sections
+-fdata-sections
+-fpack-struct
+-fshort-enums
+-finline-small-functions
+-std=gnu99
+-fshort-wchar
+-fms-extensions
+-w
+-fno-common
+-DMCU_CORE_8258=1
+-DMCU_STARTUP_8258
+-DROUTER=1
+-D__PROJECT_TL_DIMMABLE_LIGHT__=1
+-DZCL_TIME_SUPPORT=1
+-DZCL_METERING_SUPPORT=1
+-DZCL_ELECTRICAL_MEASUREMENT_SUPPORT=1

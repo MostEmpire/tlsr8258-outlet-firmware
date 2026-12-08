@@ -1,0 +1,9 @@
+/build/*
+!/build/README.md
+!/build/SHA256SUMS
+!/build/firmware.bin
+!/build/firmware.hex
+!/build/factory_original.bin
+environment.txt
+__pycache__/
+*.pyc
