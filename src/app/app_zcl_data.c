@@ -48,3 +48,12 @@ __asm__(".global appOnOffOnTimeTicks\n"
         ".set appOnOffOnTimeTicks, appMeteringAttrs+8\n"
         ".type appOnOffOnTimeTicks, %object\n"
         ".size appOnOffOnTimeTicks, 2\n");
+
+/* Metering Multiplier and Divisor: CurrentSummationDelivered counts 10 Wh
+ * (app_meter.c), so the summation times 1/100 is kWh, the unit 0x0300 names.
+ * Words rather than three-byte arrays; the UINT24 attributes read the low
+ * three bytes. Both are read-only constants, so they live in flash (.rodata,
+ * read in place): an initialised RAM object would grow .data, which has no
+ * room left before .bss in linker/firmware.ld. */
+const u32 appMeteringMultiplier = 1;
+const u32 appMeteringDivisor = 100;

@@ -46,3 +46,5 @@ appMeterLimits_t appMeterLimits __attribute__((aligned(4))) = {
 appMeterSamples_t appMeterSamples __attribute__((aligned(4)));
 appMeterCalibSamples_t appMeterCalibSamples __attribute__((aligned(4)));
 u32 appEnergyAccumWs __attribute__((aligned(4)));
+/* Zero at every start: self-calibration is never armed across a reboot. */
+u8 appMeterCalibArmed;

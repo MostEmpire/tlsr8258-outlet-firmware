@@ -18,6 +18,18 @@
  * threshold voltageDiv doubles as the "calibrated" marker for -- so a run that
  * would produce a nonsense scale leaves the plug uncalibrated rather than
  * committing it.
+ *
+ * The reference load is fixed (appMeterLimits: 220 V, 396 mA, 87.2 W), so the
+ * divisors are only right if that load is what is plugged in. Calibration
+ * therefore runs only when explicitly armed: a ZCL Write Attributes of 1 to
+ * Electrical Measurement (0x0B04) attribute 0xF000, UINT8, sets
+ * appMeterCalibArmed. Arming has an effect only on a plug without a valid
+ * calibration (no NV record, module 9 item 0xC1, or one whose voltageDiv is
+ * below 1.0); a plug that loaded its record at start-up never gets here. One
+ * arming allows one derivation: the flag is cleared as soon as divisors are
+ * installed, and if app_meterLimitCheck then rejects them the plug is
+ * uncalibrated again and needs a new write. The flag is RAM only, so a reboot
+ * disarms it. While it is clear, uncalibrated runs are discarded.
  */
 
 /*
@@ -84,10 +96,12 @@ static u8 absDiffU8(u16 a, u16 b)
 
 /*
  * One run of raw pulse sums from an uncalibrated plug (app_meterCompute).
- * selLevel says whether cf1Sum is the current or the voltage sum. Once the
- * power sum is stable (within MAX_CF_DRIFT of the previous run) the three
- * divisors are computed from the reference load. If all three are at least
- * 1.0 they are installed in appMeterCalib and app_meterLimitCheck is
+ * Ignored, and the stability reference dropped, unless calibration is armed
+ * (appMeterCalibArmed). selLevel says whether cf1Sum is the current or the
+ * voltage sum. Once the power sum is stable (within MAX_CF_DRIFT of the
+ * previous run) the three divisors are computed from the reference load. If
+ * all three are at least 1.0 they are installed in appMeterCalib, calibration
+ * is disarmed, the stability reference is dropped and app_meterLimitCheck is
  * scheduled VERIFY_DELAY_MS later. Sums at or below MIN_CF_SUM, or a zero
  * cf1Sum, are ignored.
  */
@@ -103,6 +117,13 @@ void app_meterReportRaw(u16 cfSum, u16 cf1Sum, u8 selLevel)
 	u16 powerMul;
 	u16 cf1Voltage;
 	u16 prevCfSum;
+
+	/* Not armed: forget the previous run too, so an armed calibration starts
+	 * from two runs taken after the arming. */
+	if(!appMeterCalibArmed){
+		appMeterCalibSamples.cfSum = 0;
+		return;
+	}
 
 	if(cfSum <= MIN_CF_SUM){
 		return;
@@ -160,6 +181,10 @@ void app_meterReportRaw(u16 cfSum, u16 cf1Sum, u8 selLevel)
 	appMeterCalib.powerDiv = powerDiv;
 	appMeterCalib.currentDiv = currentDiv;
 	appMeterCalib.voltageDiv = voltageDiv;
+
+	/* One derivation per arming, and the next arming starts from fresh runs. */
+	appMeterCalibArmed = 0;
+	appMeterCalibSamples.cfSum = 0;
 
 	app_userTimerAddOneShot((s32 (*)(void))app_meterLimitCheck,
 	                        VERIFY_DELAY_MS);

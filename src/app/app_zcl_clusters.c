@@ -43,6 +43,7 @@
 #include "zcl_lib.h"
 #include "app_zcl_tables.h"
 #include "app_attributes.h"
+#include "app_meter.h"
 #include "sdk_zcl.h"
 #include "sdk_zcl_const.h"
 
@@ -134,12 +135,9 @@ const zclAttrInfo_t onOffAttrTbl[] __attribute__((aligned(4))) = {
 };
 
 /*
- * Three entries share one address. Multiplier and Divisor are both UINT24 at
- * the same three bytes, so they are always equal and the ratio they express is
- * always one; MeteringDeviceType is a BITMAP8 reading the first of those same
- * bytes. That is what the table says, and it is repeated here rather than
- * tidied -- a reading of this device's Divisor really does return its
- * Multiplier.
+ * CurrentSummationDelivered counts 10 Wh, and UnitOfMeasure (0, kWh),
+ * Multiplier (1) and Divisor (100) say so. InstantaneousDemand (0x0400) is not
+ * offered; the instantaneous power is 0x0B04 ActivePower.
  */
 const zclAttrInfo_t meteringAttrTbl[] __attribute__((aligned(4))) = {
 	{ 0x0000, ZCL_DATA_TYPE_UINT48, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
@@ -149,23 +147,32 @@ const zclAttrInfo_t meteringAttrTbl[] __attribute__((aligned(4))) = {
 	{ 0x0300, ZCL_DATA_TYPE_ENUM8, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appMeteringAttrs.unitOfMeasure },
 	{ 0x0301, ZCL_DATA_TYPE_UINT24, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
-	  (u8 *)&appMeteringAttrs.multiplier },
+	  (u8 *)&appMeteringMultiplier },
 	{ 0x0302, ZCL_DATA_TYPE_UINT24, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
-	  (u8 *)&appMeteringAttrs.multiplier },
+	  (u8 *)&appMeteringDivisor },
 	{ 0x0303, ZCL_DATA_TYPE_BITMAP8, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appMeteringAttrs.summationFormatting },
 	{ 0x0306, ZCL_DATA_TYPE_BITMAP8, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
-	  (u8 *)&appMeteringAttrs.multiplier },
+	  (u8 *)&appMeteringAttrs.meteringDeviceType },
 	{ 0xfffd, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ,
 	  (u8 *)&zcl_attr_global_clusterRevision },
 };
 
+/*
+ * Voltage, current and power are in V, mA and W; the multiplier/divisor pairs
+ * (app_attribute_data.c) state exactly that. ActivePower is INT16 as the ZCL
+ * defines it, so a Configure Reporting naming INT16 is accepted.
+ *
+ * 0xF000 is private: writing 1 arms the meter's self-calibration, which only
+ * runs on a plug with no stored calibration (app_meter_calibrate.c). It reads
+ * back 1 until a calibration has been derived, then 0.
+ */
 const zclAttrInfo_t electricalMeasureAttrTbl[] __attribute__((aligned(4))) = {
 	{ 0x0505, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appElecAttrs.rmsVoltage },
 	{ 0x0508, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appElecAttrs.rmsCurrent },
-	{ 0x050b, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
+	{ 0x050b, ZCL_DATA_TYPE_INT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appElecAttrs.activePower },
 	{ 0x0600, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appElecAttrs.acVoltageMultiplier },
@@ -185,6 +192,8 @@ const zclAttrInfo_t electricalMeasureAttrTbl[] __attribute__((aligned(4))) = {
 	  (u8 *)&appElecAttrs.acCurrentOverload },
 	{ 0x0803, ZCL_DATA_TYPE_INT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,
 	  (u8 *)&appElecAttrs.acActivePowerOverload },
+	{ 0xf000, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,
+	  &appMeterCalibArmed },
 	{ 0xfffd, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ,
 	  (u8 *)&zcl_attr_global_clusterRevision },
 };
@@ -235,7 +244,7 @@ const zcl_specClusterInfo_t zclClusterList[] __attribute__((aligned(4))) = {
 	{ 0x0702, MANUFACTURER_CODE_NONE, 8, meteringAttrTbl,
 	  zcl_metering_register, 0 },
 	/* Electrical measurement */
-	{ 0x0b04, MANUFACTURER_CODE_NONE, 13, electricalMeasureAttrTbl,
+	{ 0x0b04, MANUFACTURER_CODE_NONE, 14, electricalMeasureAttrTbl,
 	  zcl_electricalMeasure_register, 0 },
 	/* Time */
 	{ 0x000a, MANUFACTURER_CODE_NONE, 2, timeAttrTbl,

@@ -7,9 +7,9 @@
  * manufacturer settings. The layout is not guessed -- the save and the load were
  * read independently, from opposite directions, and agree field for field.
  *
- * The save reads the stored record first and refreshes differing fields, then
- * writes even when the record already matches. A missing item is created;
- * other read errors return without writing. The caller ignores write status.
+ * The save reads the stored record first and writes only when a field differs.
+ * A missing item is created; other read errors return without writing. The
+ * caller ignores write status.
  */
 
 /*
@@ -98,18 +98,14 @@ void appAttrsLoadFromNv(void)
 }
 
 /*
- * Always writes. The comparison chain decides only whether the buffer just read
- * back from NV needs its fields refreshed before the write -- when every field
- * already matches, the firmware jumps past the stores straight to the write
- * (0x11f3e -> 0x11eac) and puts the identical record back.
+ * Writes only a changed record. The comparison chain decides whether the
+ * buffer just read back from NV differs from the current values; if it does,
+ * the fields are refreshed and the record written, and if every field already
+ * matches the function returns without writing.
  *
- * That is worth stating plainly because it is the opposite of what this looked
- * like at first. Telink's NV is log-structured: every write appends a new item
- * rather than overwriting one, so a redundant write still consumes space and
- * still brings the sector rollover closer. Combined with the energy total
- * stepping every few seconds under load, this is a steady stream of NV writes,
- * which is the traffic that eventually reaches the allocator bug the repair
- * patch fixes. The 200 ms coalescing timer is the only thing throttling it.
+ * Telink's NV is log-structured: every write appends a new item rather than
+ * overwriting one, so a redundant write would still consume space and bring
+ * the sector changeover -- a sector erase with interrupts off -- closer.
  */
 /*
  * 133 bytes off and shorter than the original, which is the byte-wise reads:
@@ -224,6 +220,10 @@ void appAttrsSaveToNv(void)
 		   rec.b[REC_MFG_8000] != appOnOffAttrs.childLock ||
 		   SUMMATION_UNALIGNED != rec.sum){
 			REC_FILL(rec);
+		}else{
+			/* The stored record already matches: an identical write would
+			 * only use up NV space and bring the next sector erase closer. */
+			return;
 		}
 	}else if(st == NV_ITEM_NOT_FOUND){
 		REC_FILL(rec);

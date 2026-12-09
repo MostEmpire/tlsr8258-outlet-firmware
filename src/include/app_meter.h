@@ -84,10 +84,14 @@ extern appMeterLimits_t appMeterLimits;
 extern appMeterSamples_t appMeterSamples;
 extern appMeterCalibSamples_t appMeterCalibSamples;
 extern u32 appEnergyAccumWs;
+/* Nonzero while self-calibration is armed: 0x0B04 attribute 0xF000, written by
+ * a ZCL Write Attributes and cleared once a calibration is derived. */
+extern u8 appMeterCalibArmed;
 
 /* app_meter_sample.c */
 void app_meterInit(appMeterResultCb_t cb);
 u8   app_meterIsUncalibrated(void);
+u8   app_meterTripCheck(u8 isVoltage, u32 value, u32 cf1Sum);
 s32  app_meterSampleTimerCb(void *arg);
 s32  app_meterCompute(void *arg);           /* swTimerTab callback */
 

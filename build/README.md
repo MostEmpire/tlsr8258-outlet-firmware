@@ -5,7 +5,7 @@ not committed. The files here are:
 
 | File | Size | SHA-256 | What it is |
 |---|---|---|---|
-| `firmware.bin` | 188,420 bytes | `336c36a4fee06867a63189d5e36ed9c016b1081e4686b72468ea9993b7c308f2` | this branch built from source, with the factory firmware's defects fixed; CMake and `build.py` both produce it, and `firmware.sha256` checks it |
+| `firmware.bin` | 189,400 bytes | `03a11ca89f59e1de45b893e11972e34f8a415d7104e8449cdde7ce646c0af12d` | this branch built from source, with the factory firmware's defects fixed; CMake and `build.py` both produce it, and `firmware.sha256` checks it |
 | `firmware.hex` | — | — | the same image as Intel HEX |
 | `factory_original.bin` | 187,748 bytes | `8f001de6306f19f623d489b1c330cccd35a77b6e86d8aa0c7ff3731ba1ca5f12` | the outlet's original factory firmware, read out of a device's flash (0x00000–0x2DD63) |
 
@@ -34,9 +34,12 @@ programmer rather than mains:
   stayed intact;
 - after that, it came back from power cuts and rejoined.
 
-On the bench the outlet switches its relay off again about a second after
-an "on" command; the factory firmware does the same there, most likely a
-protection reacting to the missing mains voltage (the meter reads 0 V).
+The factory firmware switches the relay off again about a second after an
+"on" command when the outlet has no mains voltage (as on the bench): its
+undervoltage protection takes the meter's noise for a 0 V supply. This
+build treats a reading below 20 V as no measurement, so the relay stays
+on; a real undervoltage (below 75 V) or overvoltage still switches it off,
+once.
 
 ## Flashing
 

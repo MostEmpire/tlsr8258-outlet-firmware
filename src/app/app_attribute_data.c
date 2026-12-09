@@ -33,6 +33,8 @@ appBasicAttrs_t appBasicAttrs __attribute__((aligned(4))) = {
 	.deviceEnable = 1,
 };
 
+/* The measurements are reported in whole volts, milliamps and watts, so
+ * every multiplier is 1 and only the current divisor differs from 1. */
 appElecAttrs_t appElecAttrs __attribute__((aligned(4))) = {
 	.rmsVoltage = 0,
 	.rmsCurrent = 0,
@@ -40,7 +42,7 @@ appElecAttrs_t appElecAttrs __attribute__((aligned(4))) = {
 	.acVoltageMultiplier = 1,
 	.acVoltageDivisor = 1,
 	.acCurrentMultiplier = 1,
-	.acCurrentDivisor = 1,
+	.acCurrentDivisor = 1000,
 	.acPowerMultiplier = 1,
 	.acPowerDivisor = 1,
 	.acVoltageOverload = 265,

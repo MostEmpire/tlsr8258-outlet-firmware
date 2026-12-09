@@ -438,7 +438,7 @@ typedef struct
 	u8  endPoint;
 	u8	dataType;
 	u8	used;
-	u8	reportState[3];		//last report's sequence number, reports left, last command unicast
+	u8	reportState[3];		//last report's sequence number, unused, last command unicast
 	u8	reportableChange[REPORTABLE_CHANGE_MAX_ANALOG_SIZE];
 	u8	prevData[REPORTABLE_CHANGE_MAX_ANALOG_SIZE];
 } reportCfgInfo_t;

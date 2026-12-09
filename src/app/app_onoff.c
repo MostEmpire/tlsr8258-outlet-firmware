@@ -191,6 +191,9 @@ u8 app_onOffCb(void *pAddrInfo, u8 cmdId, void *cmdPayload)
  * All three paths then clear the timed-off state -- both attributes and both
  * tick counters -- before driving the output, so a plain On or Off cancels a
  * running OnWithTimedOff rather than leaving it to fire later.
+ *
+ * Only a change of state is reported and saved: the attribute report and the
+ * deferred NV save are requested when the new state differs from the old one.
  */
 /* This was long stuck at 88 bytes differing and nothing about its own source
  * fixed it. What fixed it was reconstructing the two functions that follow it
@@ -221,9 +224,16 @@ void app_onOffSet(u8 cmd)
 	appOnOffOffWaitTicks = 0;
 	appOnOffOnTimeTicks = 0;
 
-	zcl_reportAttrChanged(1, 0x0006, 0x0000);
-
 	appOnOffAttrs.onOff = on;
+
+	/* A command that leaves the state as it was (a repeated On, a retry, or
+	 * the start-up call re-applying the stored state) still drives the relay
+	 * pin, but neither reports nor asks for the state to be saved. */
+	if(on != cur){
+		zcl_reportAttrChanged(1, 0x0006, 0x0000);
+		appAttrsSaveRequest();
+	}
+
 	app_relaySet(on);
 	app_indicatorUpdate();
 	app_onOffTimerUpdate(on);

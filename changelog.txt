@@ -1,0 +1,103 @@
+Changelog
+=========
+
+2026-12-09
+----------
+
+Latched protection trip
+    The over/undervoltage and overcurrent protection switched the relay off on
+    every 2 s measurement while a reading was out of limits, and reported it
+    each time: an outlet without mains voltage sent an On/Off report and wrote
+    flash every 2 s, forever. The protection now switches off only a relay that
+    is on, so a trip gives one Off report. A voltage below 20 V counts as "no
+    measurement" (an unpowered meter still produces the odd noise pulse), so
+    such an outlet no longer turns itself off after an On command. Implausible
+    limits read from the stored calibration are replaced by the defaults.
+
+Repeated On/Off is a no-op
+    Coordinators re-send On or Off until they see a response, so an outlet can
+    get the same command several times in a row. Each one used to send an
+    attribute report and schedule a flash write. Now a command that does not
+    change the state sends no report and writes nothing; the relay output is
+    still driven, as at start-up.
+
+Unchanged state is not written to flash
+    The state record was rewritten even when it was identical to the stored
+    one. Every flash write blocks interrupts, so it is now skipped.
+
+Radio kept alive across flash writes
+    The state was saved 200 ms after a switch, which is exactly when a
+    coordinator's next command or retry tends to arrive; during a flash write
+    the outlet cannot acknowledge frames. The save now happens 1.5 s after the
+    last switch, outside command bursts. (A power cut within those 1.5 s loses
+    that last switch.)
+
+Default response without APS acknowledgement
+    The ZCL Default Response to every command asked for an APS ACK, adding a
+    frame per command and up to three retransmissions when that ACK was lost.
+    Coordinators confirm commands by the Default Response itself and retry on
+    their own, so it is now sent without one.
+
+Reports of changing values are no longer postponed
+    Every detected change restarted the report countdown at the minimum
+    interval and dropped the maximum-interval deadline, so a value that kept
+    changing might never be reported. Changes are now reported at most once per
+    minimum interval, and every value at least once per maximum interval.
+
+Report timer keeps its elapsed time
+    Each restart of the reporting timer threw away the time already counted,
+    delaying the reports of every other attribute. Elapsed time is now taken
+    into account before any deadline changes.
+
+On/Off reported at once
+    A state change was reported on the next 100 ms reporting tick. On/Off
+    changes are now reported on the next pass of the main loop, so controllers
+    that rely on reports see the change sooner.
+
+Report jitter
+    Outlets switched together reported on the same 100 ms tick and collided on
+    the air. A report of a changed value now gets 0-100 ms of random delay.
+
+Short delay after group commands
+    After a group or broadcast command the next report waited 2.9-7 s, so the
+    state feedback of a group switch arrived seconds late. The delay is now
+    50-500 ms, random, to spread the answers of many outlets.
+
+Reporting configuration written only when it changes
+    Every Configure Reporting wrote the whole 641-byte reporting table to flash,
+    even when nothing changed; coordinators re-send the same configuration on
+    each of their boots. The table is now written only when a value changed.
+
+Reconfigured reporting applies at once
+    A changed reporting configuration only took effect after the old interval
+    (up to minutes) expired. The countdown is now restarted with the new
+    intervals.
+
+Metering multiplier and divisor
+    Metering attributes 0x0301 (multiplier) and 0x0302 (divisor) both read a
+    shared zero byte (and, as 24-bit values, two bytes of unrelated data). They
+    now read 1 and 100: the energy total is in 0.01 kWh.
+
+Current divisor
+    The electrical measurement current divisor (0x0603) read 1, but the RMS
+    current is in mA. It now reads 1000, so coordinators that apply the
+    multipliers and divisors (Zigbee2MQTT, ZHA) show amperes correctly.
+
+Active power as INT16
+    Active power (0x050B) was declared UINT16; the ZCL type is INT16. A
+    coordinator that configured its reporting with the correct type was
+    refused, and the outlet kept its default (one report per 1100 s). The
+    attribute now has the correct type.
+
+Self-calibration only on request
+    An uncalibrated outlet calibrated itself on the first stable load, assuming
+    it was a 220 V / 396 mA / 87.2 W reference; any other load stored wrong
+    scale factors for good. Calibration now runs only after writing 1 to the
+    manufacturer attribute 0x0B04/0xF000, once per write. Outlets that already
+    have a stored calibration are not affected.
+
+Scene recall reports the new state
+    Recalling a scene changed the output without reporting or saving it once
+    a repeated On/Off became a no-op, and a stored On/Off value of 0x40 or 0x42
+    was dispatched as a timed command without its payload. A recalled scene
+    now switches through a plain On or Off.

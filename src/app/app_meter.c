@@ -8,11 +8,11 @@
  * summation on by one.
  *
  * The write to flash is deliberately not done here. Incrementing the summation
- * only raises a flag; app_task notices it, starts a 200 ms timer, and the timer
- * ends in appAttrsSaveToNv. A plug under load steps its total every few seconds,
- * so coalescing the requests is what keeps that from becoming a flash write
- * every few seconds. The save path still writes after a successful read even
- * when the stored record already matches; see app_nv.c.
+ * only raises a flag; app_task notices it, starts a 1.5 s timer (restarted by
+ * each new request), and the timer ends in appAttrsSaveToNv. A plug under load
+ * steps its total every few seconds, so coalescing the requests is what keeps
+ * that from becoming a flash write every few seconds; appAttrsSaveToNv also
+ * skips the write when the stored record already matches.
  */
 
 /*

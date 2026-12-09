@@ -1,14 +1,13 @@
 /*
- * app_relay.c -- driving the output and remembering that it moved.
+ * app_relay.c -- driving the output relay and the indicator.
  *
  * The relay is on port D bit 2. Telink encodes a pin as (group << 8) | mask, so
  * 0x304 is group 3 -- PD -- with bit 2 set.
  *
- * Setting the pin is only half of it: every change also raises the save
- * request, so the new state reaches NV through the 200 ms coalescing timer in
- * app_save.c. That is why a plug remembers whether it was on across a power
- * cut, and it is done here rather than in app_onOffSet because this is the
- * point where the output actually moves.
+ * Only the pin is driven here. Saving the new state, so that a plug remembers
+ * whether it was on across a power cut, is requested by app_onOffSet, and only
+ * when the state actually changes: start-up re-applies the stored state through
+ * the same path, and a repeated command must not cost a flash write.
  */
 
 /*
@@ -30,12 +29,12 @@
  */
 #include "fw.h"
 #include "app_output.h"
-#include "app_state.h"
 #include "gpio_out.h"
 
 #define GPIO_RELAY   0x304      /* PD2 */
 
 
+/* Drive the relay pin: high is on. */
 void app_relaySet(u8 on)
 {
 	if(on){
@@ -43,7 +42,6 @@ void app_relaySet(u8 on)
 	}else{
 		gpio_setLow(GPIO_RELAY);
 	}
-	appState.savePending = 1;
 }
 
 /* The indicator is channel 1 of the output table. */

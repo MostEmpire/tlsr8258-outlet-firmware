@@ -39,14 +39,22 @@
 
 
 /* Ask for a deferred save; appAttrsSavePoll (app_task) turns it into the
- * 200 ms coalescing timer. */
+ * coalescing timer. */
 void appAttrsSaveRequest(void)
 {
 	appState.savePending = 1;
 }
 
 
-#define SAVE_COALESCE_MS  200
+/*
+ * How long the plug must go without a new save request before it writes. A
+ * write keeps interrupts off for each flash page program, and the occasional
+ * NV sector changeover for a whole sector erase, during which the radio cannot
+ * acknowledge frames. A controller switching several outlets, or retrying a
+ * command, sends its frames within about a second of each other; 1.5 s puts
+ * the write after such a burst instead of inside it.
+ */
+#define SAVE_COALESCE_MS  1500
 
 extern void *appDelayedActionTimer __attribute__((aligned(4)));
 
@@ -62,7 +70,7 @@ void appSysException(void)
 	app_reboot();
 }
 
-/* Fires once, 200 ms after the last request. Returning -1 stops the timer; the
+/* Fires once, SAVE_COALESCE_MS after the last request. Returning -1 stops the timer; the
  * handle is cleared first so appAttrsSaveTimerStart knows it is free. */
 s32 appAttrsSaveTimerCb(void *arg)
 {
@@ -72,7 +80,7 @@ s32 appAttrsSaveTimerCb(void *arg)
 }
 
 /* Restart if already running, so a burst of requests collapses into one write
- * 200 ms after the last of them rather than one per request. */
+ * SAVE_COALESCE_MS after the last of them rather than one per request. */
 void appAttrsSaveTimerStart(void)
 {
 	if(appDelayedActionTimer){

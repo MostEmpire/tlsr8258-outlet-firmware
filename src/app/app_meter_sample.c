@@ -35,6 +35,7 @@
 #include "app_hal.h"
 #include "app_onoff.h"
 #include "app_meter.h"
+#include "app_attributes.h"
 #include "app_timers.h"
 #include "drv_callbacks.h"  /* irq_callback, timerCb_t, ev_poll_callback_t */
 
@@ -65,8 +66,15 @@ extern appMeterSamples_t appMeterSamples __attribute__((aligned(4)));
 
 extern appMeterCalib_t appMeterCalib __attribute__((aligned(4))); /* alignment view: this unit sees it 4-aligned */
 
+extern appOnOffAttrs_t appOnOffAttrs __attribute__((aligned(4)));
+
 /* Anything this small is treated as nothing at all. */
 #define METER_CURRENT_FLOOR  14
+
+/* Below this many volts there is no mains to protect anything from: such a
+ * reading never trips the undervoltage protection (a real brownout, at the
+ * voltageMin limit of 75 V or above it, still does). */
+#define METER_VOLTAGE_FLOOR  20
 
 
 /* Both interrupts are leaves: they count and return, nothing else. */
@@ -140,11 +148,39 @@ void app_meterInit(appMeterResultCb_t cb)
 }
 
 /*
+ * Should this measurement switch the output off? Only while it is on: once
+ * tripped the output stays off until something switches it on again, rather
+ * than being switched off (and reported) again on every run while the reading
+ * stays out of limits. Current trips at or above currentMax. Voltage trips
+ * outside (voltageMin, voltageMax), except below METER_VOLTAGE_FLOOR: a
+ * reading that low is no measurement (no mains on the meter, as on a bench
+ * supply, or a dead front end), not an undervoltage. The test is on the
+ * computed volts rather than on CF1 pulses being present, because an
+ * unpowered meter still produces the odd noise pulse, which scales to 0 V.
+ */
+u8 app_meterTripCheck(u8 isVoltage, u32 value, u32 cf1Sum)
+{
+	if(!appOnOffAttrs.onOff){
+		return 0;
+	}
+
+	if(!isVoltage){
+		return value >= appMeterCalib.currentMax;
+	}
+
+	if(cf1Sum == 0 || value < METER_VOLTAGE_FLOOR){
+		return 0;
+	}
+	return value >= appMeterCalib.voltageMax || value <= appMeterCalib.voltageMin;
+}
+
+/*
  * Turn one second of windows into a measurement.
  *
  * The ten windows are summed, the CF1 sum is scaled according to what SEL was
  * selecting, and the result is checked against that quantity's limits -- above
- * the current maximum, or outside the voltage window, switches the output off.
+ * the current maximum, or outside the voltage window, switches the output off
+ * (see app_meterTripCheck).
  * The CF sum always becomes power. Whatever happens, the next run is started
  * and -1 stops the software timer that got us here.
  */
@@ -173,7 +209,7 @@ s32 app_meterCompute(void *arg)
 	if(appMeterSamples.selLevel == 0){
 		value = (u32)((float)(appMeterCalib.currentMul * cf1Sum) /
 		              appMeterCalib.currentDiv);
-		if(value >= appMeterCalib.currentMax){
+		if(app_meterTripCheck(0, value, cf1Sum)){
 			app_onOffSet(0);
 		}
 		if(value <= METER_CURRENT_FLOOR){
@@ -182,7 +218,7 @@ s32 app_meterCompute(void *arg)
 	}else{
 		value = (u32)((float)(appMeterCalib.voltageMul * cf1Sum) /
 		              appMeterCalib.voltageDiv);
-		if(value >= appMeterCalib.voltageMax || value <= appMeterCalib.voltageMin){
+		if(app_meterTripCheck(1, value, cf1Sum)){
 			app_onOffSet(0);
 		}
 	}

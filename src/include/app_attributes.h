@@ -37,10 +37,9 @@ typedef struct {
 } appBasicAttrs_t;
 
 typedef struct {
-	u16 rmsVoltage;                /* +0, 0x0505 */
-	u16 rmsCurrent;                /* +2, 0x0508 */
-	s16 activePower;               /* +4, 0x050b: signed application accesses;
-	                                * the original table advertises UINT16 */
+	u16 rmsVoltage;                /* +0, 0x0505, volts */
+	u16 rmsCurrent;                /* +2, 0x0508, milliamps */
+	s16 activePower;               /* +4, 0x050b, INT16, watts */
 	u16 acVoltageMultiplier;       /* +6, 0x0600 */
 	u16 acVoltageDivisor;          /* +8, 0x0601 */
 	u16 acCurrentMultiplier;       /* +10, 0x0602 */
@@ -97,15 +96,15 @@ typedef struct {
 	u8 srcEndpoint;               /* +148 */
 } appTimeTuyaStorage_t;
 
-/* Original overlapping attribute reads: UINT48 total includes status/unit;
- * UINT24 multiplier/divisor includes the on-time counter. The application
- * increments only the low u32 total and the timer updates onTimeTicks. */
+/* Overlapping attribute read: the UINT48 total includes status/unit. The
+ * application increments only the low u32 total and the timer updates
+ * onTimeTicks. Multiplier and Divisor have their own storage below. */
 typedef struct {
 	u32 currentSummationDelivered; /* +0, low word updated/persisted by app */
 	u8 status;                    /* +4 */
 	u8 unitOfMeasure;             /* +5 */
 	u8 summationFormatting;       /* +6 */
-	u8 multiplier;                /* +7, also Divisor and MeteringDeviceType */
+	u8 meteringDeviceType;        /* +7, 0x0306: 0, electric metering */
 	u16 onTimeTicks;              /* +8, private On/Off timer counter */
 } appMeteringAttrs_t;
 
@@ -119,6 +118,10 @@ extern u16 zclIdentify_identify_time;
 extern u8 zclGroup_group_name_support;
 extern appTimeTuyaStorage_t appTimeTuyaStorage __attribute__((aligned(4)));
 extern appMeteringAttrs_t appMeteringAttrs __attribute__((aligned(4)));
+/* Metering 0x0301 Multiplier and 0x0302 Divisor, UINT24 each: the low three
+ * bytes of these flash constants are the attribute values (app_zcl_data.c). */
+extern const u32 appMeteringMultiplier;
+extern const u32 appMeteringDivisor;
 #define zclTime_local_time (appTimeTuyaStorage.localTime)
 #define zclMetering_current_summation_deliverd (appMeteringAttrs.currentSummationDelivered)
 #define tuyaCluster_attr_d001 ((u8 *)&appTimeTuyaStorage.schedule)

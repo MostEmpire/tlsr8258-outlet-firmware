@@ -6,10 +6,10 @@
  * zcl_getAttrSize() sizes an array (element type, 2-byte count,
  * elements); a configure reporting record for a discrete type carries
  * no reportable change; zcl_cmdHandler() marks every reporting entry
- * with whether the command was addressed to this device.
+ * with whether the command was addressed to this device; Configure
+ * Reporting saves the table to NV, and restarts an entry, only when a
+ * record changed it; the default response asks for no APS ACK.
  */
-
-
 
 
 
@@ -1785,8 +1785,20 @@ _CODE_ZCL_ zclCfgReportCmd_t *zcl_parseInCfgReportCmd(zclIncoming_t *pCmd)
 	return p;
 }
 
+/*
+ * Not in Telink's SDK: set by zcl_configureReporting when a record changed
+ * the reporting table (zcl_reportCfgInfoEntryChanged, which also restarts the
+ * entry's report deadlines); zcl_configReportHandler saves the table to NV
+ * only then, so a coordinator re-sending an identical configuration costs no
+ * flash write.
+ */
+static u8 zcl_reportCfgChanged = 0;
+u8 zcl_reportCfgInfoEntryChanged(reportCfgInfo_t *pOld, reportCfgInfo_t *pEntry);
+
 _CODE_ZCL_ status_t zcl_configureReporting(u8 endpoint, u16 profileId, u16 clusterId, zclCfgReportRec_t *pCfgReportRec)
 {
+	reportCfgInfo_t oldEntry;
+
 	zclAttrInfo_t *pAttrEntry = zcl_findAttribute(endpoint, clusterId, pCfgReportRec->attrID);
 	if(!pAttrEntry){
 		return ZCL_STA_UNSUPPORTED_ATTRIBUTE;
@@ -1806,6 +1818,11 @@ _CODE_ZCL_ status_t zcl_configureReporting(u8 endpoint, u16 profileId, u16 clust
 	}
 
 	reportCfgInfo_t *pEntry = zcl_reportCfgInfoEntryFind(endpoint, clusterId, pCfgReportRec->attrID);
+	if(pEntry){
+		memcpy((u8 *)&oldEntry, (u8 *)pEntry, sizeof(reportCfgInfo_t));
+	}else{
+		TL_SETSTRUCTCONTENT(oldEntry, 0);
+	}
 
 	if(pCfgReportRec->maxReportInt == 0xFFFF){
 		/* the configuration information for that attribute need not be maintained. */
@@ -1819,6 +1836,9 @@ _CODE_ZCL_ status_t zcl_configureReporting(u8 endpoint, u16 profileId, u16 clust
 				return ZCL_STA_NOT_FOUND;
 			}else{
 				zcl_reportCfgInfoEntryRst(pEntry);
+				if(zcl_reportCfgInfoEntryChanged(&oldEntry, pEntry)){
+					zcl_reportCfgChanged = 1;
+				}
 				return ZCL_STA_SUCCESS;
 			}
 		}
@@ -1832,6 +1852,9 @@ _CODE_ZCL_ status_t zcl_configureReporting(u8 endpoint, u16 profileId, u16 clust
 	}
 
 	zcl_reportCfgInfoEntryUpdate(pEntry, endpoint, profileId, clusterId, pCfgReportRec);
+	if(zcl_reportCfgInfoEntryChanged(&oldEntry, pEntry)){
+		zcl_reportCfgChanged = 1;
+	}
 
 	return ZCL_STA_SUCCESS;
 }
@@ -1864,11 +1887,13 @@ _CODE_ZCL_ status_t zcl_configReportHandler(zclIncoming_t *pCmd)
 
 	pCfgReportRspCmd->numAttr = pCfgReportCmd->numAttr;
 
+	zcl_reportCfgChanged = 0;
+
 	for(u8 i = 0; i < pCfgReportCmd->numAttr; i++){
 		zclCfgReportRec_t *pCfgReportRec = &(pCfgReportCmd->attrList[i]);
 
 		status = zcl_configureReporting(endpoint, profileId, clusterId, pCfgReportRec);
-		if(status == ZCL_STA_SUCCESS){
+		if((status == ZCL_STA_SUCCESS) && zcl_reportCfgChanged){
 			cfgReportChange = 1;
 		}
 
@@ -2207,7 +2232,9 @@ _CODE_ZCL_ status_t zcl_sendDfltRsp(zclIncoming_t *inMsg, u8 cmdId, u8 status)
 	dstEp.dstAddr.shortAddr = pApsdeInd->indInfo.src_short_addr;
 	dstEp.dstEp = pApsdeInd->indInfo.src_ep;
 	dstEp.profileId = pApsdeInd->indInfo.profile_id;
-	dstEp.txOptions |= APS_TX_OPT_ACK_TX;
+	/* Not in Telink's SDK: no APS ACK is asked for. The requester retries
+	 * at ZCL level when no default response arrives, so the ACK would only
+	 * add a frame, and APS retransmissions of the response. */
 	if(inMsg->msg->indInfo.security_status & SECURITY_IN_APSLAYER){
 		dstEp.txOptions |= APS_TX_OPT_SECURITY_ENABLED;
 	}

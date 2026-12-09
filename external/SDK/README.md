@@ -108,7 +108,11 @@ Code and declarations:
   encodes it (element type, 2-byte count, elements); Configure Reporting's
   counting pass skips no reportable-change field for a discrete type;
   `zcl_cmdHandler()` marks every reporting entry with whether the command
-  was addressed to this device rather than to a group or a broadcast.
+  was addressed to this device rather than to a group or a broadcast;
+  Configure Reporting saves the reporting table to NV only when a record
+  changed an entry's configuration, and restarts a changed entry's report
+  deadlines so its new intervals apply at once; `zcl_sendDfltRsp()` asks
+  for no APS acknowledgement.
 - `zigbee/zcl/zcl.h` — `reportCfgInfo_t` has the firmware's 40-byte layout:
   a millisecond countdown in front instead of the two interval counters,
   `used` moved up, and three bytes for the firmware's reporting state

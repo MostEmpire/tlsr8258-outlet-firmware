@@ -183,12 +183,50 @@ write:
 }
 
 /*
+ * The range a stored protection limit must fall in to be used. The defaults
+ * (app_meter_data.c) are 75 V, 270 V and 20500 mA, and nothing in the firmware
+ * changes them, so a stored record normally carries those values. The windows
+ * keep any limit that would trip on healthy mains or at rated load: the
+ * maximum voltage must be above 253 V (230 V + 10 %), the minimum voltage at
+ * most 90 V (100 V - 10 %), and the maximum current at least the 16 A rating.
+ * Their other ends keep protection from being disabled, as an erased 0xFFFF
+ * would: at most 300 V and at most the default 20500 mA.
+ */
+#define LIMIT_VOLTAGE_MAX_LO   254
+#define LIMIT_VOLTAGE_MAX_HI   300
+#define LIMIT_VOLTAGE_MIN_HI   90
+#define LIMIT_CURRENT_MAX_LO   16000
+#define LIMIT_CURRENT_MAX_HI   20500
+
+/*
+ * Are the three stored protection limits plausible (see the windows above)?
+ * They are taken or left together.
+ */
+static u8 app_meterLimitsPlausible(const appMeterCalib_t *nv)
+{
+	if(nv->voltageMax < LIMIT_VOLTAGE_MAX_LO || nv->voltageMax > LIMIT_VOLTAGE_MAX_HI){
+		return 0;
+	}
+	if(nv->voltageMin > LIMIT_VOLTAGE_MIN_HI){
+		return 0;
+	}
+	if(nv->currentMax < LIMIT_CURRENT_MAX_LO || nv->currentMax > LIMIT_CURRENT_MAX_HI){
+		return 0;
+	}
+	return 1;
+}
+
+/*
  * The other direction: read the block back and install it.
  *
  * The nine fields are copied one at a time rather than as a struct assignment,
  * and not in declaration order -- the three divisors first, then the limits,
  * then the multipliers backwards. That is the order the firmware stores them
  * in, and copying a struct instead does not reproduce it.
+ *
+ * The three limits are installed only when they are plausible; otherwise the
+ * defaults stay, so a damaged record cannot leave the plug tripping on every
+ * measurement or without protection.
  */
 void app_meterCalibLoadFromNv(void)
 {
@@ -202,9 +240,11 @@ void app_meterCalibLoadFromNv(void)
 	appMeterCalib.currentDiv = nv.currentDiv;
 	appMeterCalib.voltageDiv = nv.voltageDiv;
 	appMeterCalib.powerDiv = nv.powerDiv;
-	appMeterCalib.voltageMax = nv.voltageMax;
-	appMeterCalib.voltageMin = nv.voltageMin;
-	appMeterCalib.currentMax = nv.currentMax;
+	if(app_meterLimitsPlausible(&nv)){
+		appMeterCalib.voltageMax = nv.voltageMax;
+		appMeterCalib.voltageMin = nv.voltageMin;
+		appMeterCalib.currentMax = nv.currentMax;
+	}
 	appMeterCalib.powerMul = nv.powerMul;
 	appMeterCalib.voltageMul = nv.voltageMul;
 	appMeterCalib.currentMul = nv.currentMul;

@@ -40,6 +40,10 @@
 #define ZCL_CMD_STORE_SCENE        0x04
 #define ZCL_CMD_RECALL_SCENE       0x05
 
+/* zigbee/zcl/general/zcl_onoff.h */
+#define ZCL_CMD_ONOFF_OFF          0x00
+#define ZCL_CMD_ONOFF_ON           0x01
+
 /* The extension field this device writes: cluster, length, value. */
 #define SCENE_EXT_CLUSTER_LO       0
 #define SCENE_EXT_CLUSTER_HI       1
@@ -56,8 +60,8 @@ extern appOnOffAttrs_t appOnOffAttrs __attribute__((aligned(4)));
 /*
  * The Scenes cluster's application callback. Only client-to-server commands on
  * APP_ENDPOINT are acted on. Store Scene writes the OnOff value into the
- * scene's extension field; Recall Scene sets OnOff from it and replays it
- * through app_onOffCb. Always returns ZCL_STA_SUCCESS.
+ * scene's extension field; Recall Scene replays it through app_onOffCb as an
+ * Off or On command. Always returns ZCL_STA_SUCCESS.
  */
 u8 app_sceneCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, void *cmdPayload)
 {
@@ -84,8 +88,13 @@ u8 app_sceneCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, void *cmdPayload)
 			return ZCL_STA_SUCCESS;
 		}
 
-		appOnOffAttrs.onOff = pScene->extField[SCENE_EXT_ON_OFF];
-		app_onOffCb(pAddrInfo, pScene->extField[SCENE_EXT_ON_OFF], 0);
+		/* The stored value goes through app_onOffCb as an explicit Off or
+		 * On (any non-zero value is on, as ZCL defines the extension field),
+		 * so that app_onOffSet sees the change and reports and saves it, and
+		 * a value from an Add Scene is never taken for another command. */
+		app_onOffCb(pAddrInfo,
+		            pScene->extField[SCENE_EXT_ON_OFF] ? ZCL_CMD_ONOFF_ON : ZCL_CMD_ONOFF_OFF,
+		            0);
 	}
 
 	return ZCL_STA_SUCCESS;

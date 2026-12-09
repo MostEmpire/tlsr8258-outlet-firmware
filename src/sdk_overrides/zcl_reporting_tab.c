@@ -150,6 +150,30 @@ void zcl_reportCfgInfoEntryUpdate(reportCfgInfo_t *pEntry, u8 endPoint, u16 prof
 }
 
 /*
+ * Whether applying a Configure Reporting record changed an entry, against a
+ * copy of it taken before. Only what the record sets counts -- in use, the
+ * two intervals and the reportable change -- not the reporting state the tick
+ * keeps in the entry, so a record identical to the stored configuration
+ * reads as no change. A changed entry has its deadlines restarted
+ * (reportAttrEntryRestart), so its new intervals apply at once.
+ */
+u8 zcl_reportCfgInfoEntryChanged(reportCfgInfo_t *pOld, reportCfgInfo_t *pEntry)
+{
+	if((pOld->used == pEntry->used) &&
+	   (pOld->minInterval == pEntry->minInterval) &&
+	   (pOld->maxInterval == pEntry->maxInterval) &&
+	   !memcmp(pOld->reportableChange, pEntry->reportableChange, REPORTABLE_CHANGE_MAX_ANALOG_SIZE)){
+		return 0;
+	}
+
+	if(pEntry->used){
+		reportAttrEntryRestart(pEntry);
+	}
+
+	return 1;
+}
+
+/*
  * Set the +23 field of every entry that is in use, and leave the free ones
  * alone. Sixteen entries, stepped 40 bytes at a time from
  * &reportingTab.reportCfgInfo[0].used -- the firmware walks a pointer, tests

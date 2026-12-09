@@ -11,8 +11,8 @@
  * compile against the real struct.
  *
  * What is here: reportableChangeValueChk and reportAttr, both byte-exact, and
- * the tick itself, reportAttrTimerCb at 0x7d28, functionally reconstructed
- * at the end of this file (not byte-exact; see its notes).
+ * the reporting tick, reportAttrTimerCb, with the functions that schedule
+ * reports (see "How reports are timed" below).
  *
  * reportableChangeValueChk below is the SDK's text with one change, and it is
  * the SDK's text deliberately -- the firmware's copy is byte-identical to it
@@ -286,190 +286,196 @@ void reportAttr(reportCfgInfo_t *pEntry)
 
 
 /*
- * reportAttrTimerCb -- the tick, 0x7d28. Its timer is swTimerTab's entry at
- * 0x842744 and its address sits in .data at SRAM 0x84202c.
+ * How reports are timed.
  *
- * NOT YET BYTE-EXACT, and deliberately not registered as a unit: the build
- * still takes these 408 bytes from carved assembly, so the byte gate is
- * untouched. What is below compiles to 416 bytes that match the firmware
- * instruction for instruction -- same three loops, same arithmetic, same
- * branch targets -- and differ only in register allocation. GCC pins two base
- * pointers (&reportingTab and &reportCfgInfo[0].used) across all three loops
- * and spills two values to an 8-byte frame; ours keeps a 4-byte frame and
- * rematerialises them, which costs the 8 bytes. Reordering the source, hoisting
- * the declarations and flipping the branch polarity all leave it unchanged, so
- * it is an allocator outcome rather than something the source is saying wrong.
+ * Each entry in use has two deadlines, both counted down in milliseconds by
+ * the reporting tick:
  *
- * It is kept here because it is right about what the firmware does, and being
- * readable is the point; the address stays carved until the shape is found.
+ *   - the maximum-interval deadline, in the entry's own reportCntMs: when it
+ *     reaches zero the attribute is reported whether or not it changed. It
+ *     is reloaded after every report of the entry, so it measures the time
+ *     since the last report and a change never moves it.
+ *   - the change deadline, in reportDueMs[] beside the table, valid while
+ *     reportPending[] is set: a change was seen and is reported when this
+ *     reaches zero. It is set when the first unreported change is seen and
+ *     left alone by later ones, so a value that keeps moving is still
+ *     reported at the first deadline rather than being put off each time.
  *
- * Nothing about it resembles the SDK's function of the same name, which ticks
- * once a second and decrements two per-entry counters that this build does not
- * have. Three passes:
+ * A report of the entry, for either reason, clears the pending change and
+ * reloads the maximum-interval deadline. As a change deadline is never
+ * shorter than the minimum interval from the change, and a change after a
+ * report starts a new one, reports caused by changes are at least the
+ * minimum interval apart, and a value that keeps changing is reported at
+ * least once per maximum interval.
  *
- *   1. take the elapsed time off every entry's countdown, clamped at zero;
- *   2. for every entry that reached zero, reload maxInterval seconds -- or an
- *      hour if maxInterval is zero -- and then, if the entry still has reports
- *      owed, spend one: report it, remember the sequence number, and come back
- *      in 100..227 ms rather than waiting the whole interval again. An entry
- *      with none owed is given one, so it reports once per maxInterval;
- *   3. return the shortest countdown in the table, which swTimerRun makes the
- *      next period. All-zero means nothing is due, and 0xffffffff -- no used
- *      entries at all -- reads as -1 and stops the timer.
+ * The two arrays are kept beside reportingTab, indexed like it, because the
+ * table's 40-byte entries are also its NV record and keep their layout. The
+ * entry's reportsLeft byte is not used.
  */
-/* static, and kept anyway: internal linkage is what lets this coexist with the
- * absolute definition build.py emits for the carved 0x7d28, and `used' stops
- * GCC dropping a function nothing in this file calls. Both go away the day it
- * becomes byte-exact and gets registered as a unit. */
+static u32 reportDueMs[ZCL_REPORTING_TABLE_NUM];
+static u8  reportPending[ZCL_REPORTING_TABLE_NUM];
+
+/* The poll period used when a change is first seen, and the random 0..100 ms
+ * added to it (and to the minimum interval) for every attribute but On/Off. */
+#define REPORT_TICK_MS             100
+#define REPORT_TICK_JITTER_MS      100
+
+/* The delay used instead after a group or broadcast command, or for an entry
+ * just added: 50..500 ms on top of the minimum interval, so that devices
+ * switched by one groupcast do not all answer at once. */
+#define REPORT_GROUP_DELAY_MIN_MS  50
+#define REPORT_GROUP_DELAY_SPAN_MS 451
+
+/* The staggering of each entry's first report after joining: 2887..6981 ms. */
+#define REPORT_START_JITTER_BASE   2886
+#define REPORT_START_JITTER_MASK   0xfff
+
+/* The maximum interval used when an entry's is zero: an hour. */
+#define REPORT_MAX_INTERVAL_DFT_MS 3600000
+
+/* The table index of an entry. */
+static u8 reportEntryIdx(reportCfgInfo_t *pEntry)
+{
+	return (u8)(pEntry - reportingTab.reportCfgInfo);
+}
+
+/* An entry's maximum interval in milliseconds; zero stands for an hour. */
+static u32 reportMaxIntervalMs(reportCfgInfo_t *pEntry)
+{
+	u32 ms = pEntry->maxInterval * 1000;
+
+	if(ms == 0){
+		ms = REPORT_MAX_INTERVAL_DFT_MS;
+	}
+
+	return ms;
+}
+
+/* TRUE for the On/Off attribute (cluster 0x0006, attribute 0x0000), whose
+ * change is reported on the next main-loop pass rather than after a tick. */
+static bool reportIsOnOff(reportCfgInfo_t *pEntry)
+{
+	return (pEntry->clusterID == 0x0006) && (pEntry->attrID == 0x0000);
+}
+
+/* Take elapsed milliseconds off every deadline in the table, clamped at zero. */
+static void reportCountdownsTake(u32 elapsed)
+{
+	u8 i;
+
+	for(i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
+		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
+
+		if(!pEntry->used){
+			continue;
+		}
+
+		if(pEntry->reportCntMs > elapsed){
+			pEntry->reportCntMs -= elapsed;
+		}else{
+			pEntry->reportCntMs = 0;
+		}
+
+		if(reportPending[i]){
+			if(reportDueMs[i] > elapsed){
+				reportDueMs[i] -= elapsed;
+			}else{
+				reportDueMs[i] = 0;
+			}
+		}
+	}
+}
+
+/* The nearest deadline in the table, or 0xFFFFFFFF when no entry is in use. */
+static u32 reportNextMs(void)
+{
+	u32 next = 0xFFFFFFFF;
+	u8 i;
+
+	for(i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
+		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
+
+		if(!pEntry->used){
+			continue;
+		}
+
+		if(next > pEntry->reportCntMs){
+			next = pEntry->reportCntMs;
+		}
+		if(reportPending[i] && (next > reportDueMs[i])){
+			next = reportDueMs[i];
+		}
+	}
+
+	return next;
+}
+
 /*
- * Round 141 measured this one against the current tooling and it is closer than
- * it looks: **194 instructions on each side and the same 408-byte extent**, with
- * the mnemonics identical for the first 59 of them. Nothing is missing.
- *
- * What differs is register allocation, and its root is visible in the prologue:
- * the firmware reserves eight bytes of stack where this build reserves four. It
- * spills the entry pointer *and* one more value across the loop; this build
- * keeps that second value in a register and pays for it with different
- * assignments from offset 0x34 onwards, then a reordering of four moves at 0x78.
- *
- * So the bytes differ from early on while the mnemonics agree, which is the
- * signature of allocation rather than of structure. Registering it was tried and
- * rejected: the size matches exactly and 58 byte ranges differ.
- *
- * Round 142 found what the extra stack slot holds, and it is not a spill of
- * anything this source names. At +0xa4 the firmware does
- *
- *     ldr r7, [r4, r0]      the *aligned* word at reportingTab + 40*i
- *     str r7, [sp, #4]
- *     asr r7, r7, #8
- *
- * Entries start at offset 1, so an entry's own fields are never 4-aligned; the
- * firmware reads the aligned word one byte below and shifts, getting the low
- * three bytes of reportCntMs in two instructions. It is the same trick this
- * header already documents for attrID at +8, and it needs only that the table's
- * alignment be known -- which it is, and is declared.
- *
- * This build does not use it here, and the source cannot ask for it. Writing the
- * loop with `reportingTab.reportCfgInfo[i].field' throughout instead of through
- * a local pointer changes nothing at all: same 405 bytes, same 194 instructions,
- * the same 58 ranges. GCC canonicalises the two spellings, as round 113 found in
- * a different function. The pointer form is kept because it reads better.
+ * Bring the deadlines up to date before one is changed. The tick learns the
+ * elapsed time from the timer's period, so the time a running timer has
+ * already run is taken off the deadlines here, and the period shortened to
+ * what is left, so that neither a restart of the timer nor the next tick
+ * loses or counts it twice.
  */
+static void reportCatchUp(void)
+{
+	if(swTimerIsRunning(&zclReportingTimer)){
+		reportCountdownsTake(zclReportingTimer.interval - zclReportingTimer.remain);
+		zclReportingTimer.interval = zclReportingTimer.remain;
+	}
+}
+
+/* Make the reporting timer fire within ms, or sooner if a deadline is nearer.
+ * The deadlines must have been brought up to date (reportCatchUp) first. */
+static void reportTimerArm(u32 ms)
+{
+	u32 next = reportNextMs();
+
+	if(ms > next){
+		ms = next;
+	}
+
+	swTimerStart(&zclReportingTimer, ms);
+}
+
 /*
- * ROUND 508 MEASUREMENTS. 408 bytes against the image's 408 -- the size is
- * exact and all four calls match the image in target and in count, which
- * cfg.py had to supply because callcmp cannot read the image side of a
- * file-local static (round 508 taught it to say so rather than report every
- * target as differing).
- *
- * 272 of the 408 bytes differ, and the divergence has a clean boundary: the
- * first loop agrees instruction for instruction and everything from 0x7da0
- * on does not. Round 577 found that the second loop WAS a different shape:
- * the image leaves it after one report (see the break below), and this source
- * carried on to the next due entry. Beyond that, what the loop shows is
- * register pressure -- this build emits `tstorer r7, [sp, #0]', a spill the
- * image does not need, and hoists a constant 255 into r8 that the image
- * never forms. The 255 is this build computing `zcl_seqNum - 1' as a u8
- * add of 255 where the image subtracts 1.
- *
- * MEASURED AND REJECTED, so it is not tried again: computing the reload
- * into a local instead of writing the field and reading it straight back --
- *
- *     u32 ms = pEntry->maxInterval * 1000;
- *     if(ms == 0){ ms = 3600000; }
- *     pEntry->reportCntMs = ms;
- *
- * That is the obvious application of round 63's lever, which the third loop
- * below documents and which genuinely fixed the third loop. Here it makes
- * the function 384 bytes with 335 differing: SMALLER than the image and
- * MORE different, so the write-then-read-back is what the vendor compiled.
- * The lever is real and it is not universal.
- *
- * Round 586: unlikely() on the count-reached-zero test (276 differing to
- * 251, still 408 bytes) puts the reload path out of line as the image has
- * it. What is left in the second loop is its rotation: the image enters at
- * the head by a jump and keeps the `reportsLeft = 1' arm falling into the
- * latch; this build does neither. Measured without further gain: likely()
- * or unlikely() on the reportsLeft test (258, 251), the arms swapped (251).
- * Round 587: a greedy search over the nineteen pEntry accesses, each by
- * index or through the pointer (single and paired toggles), finds one byte
- * (the third loop's `used' by index, 250) and nothing more; not taken.
- * Remaining difference is compiler-only (round 590): duplication: the same
- * calls, accesses and constants, some duplicated or merged (image repeats mov
- * #0; ours repeats shftr #24).
+ * The reporting tick, zclReportingTimer's swTimerTab callback. The timer's
+ * period is the time since the last tick; it is taken off every deadline,
+ * and the first entry in the table with a deadline at zero is reported. Only
+ * one report goes out per tick: when another entry is also due, the next
+ * tick is in 100..227 ms. Otherwise the next tick is at the nearest deadline,
+ * and with no entry in use the -1 stops the timer.
  */
 s32 reportAttrTimerCb(void *arg)
 {
-	u32 elapsed = swTimerInterval(arg);
+	u32 next;
+	u8 i;
 
-	for(u8 i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
+	reportCountdownsTake(swTimerInterval(arg));
+
+	for(i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
 		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
-		if(pEntry->used){
-			if(pEntry->reportCntMs > elapsed){
-				pEntry->reportCntMs -= elapsed;
-			}else{
-				pEntry->reportCntMs = 0;
-			}
+
+		if(!pEntry->used){
+			continue;
+		}
+
+		if((pEntry->reportCntMs == 0) || (reportPending[i] && (reportDueMs[i] == 0))){
+			reportAttr(pEntry);
+			pEntry->lastSeqNum = zcl_seqNum - 1;
+			pEntry->reportCntMs = reportMaxIntervalMs(pEntry);
+			reportPending[i] = 0;
+			break;
 		}
 	}
 
-	for(u8 i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
-		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
-		/* unlikely(): the image's block order, see the header. */
-		if(pEntry->used && unlikely(pEntry->reportCntMs == 0)){
-			pEntry->reportCntMs = pEntry->maxInterval * 1000;
-			if(pEntry->reportCntMs == 0){
-				pEntry->reportCntMs = 3600000;
-			}
-
-			if(pEntry->reportsLeft){
-				pEntry->reportsLeft--;
-				reportAttr(pEntry);
-				pEntry->lastSeqNum = zcl_seqNum - 1;
-				pEntry->reportCntMs = (drv_u32Rand() & 127) + 100;
-				/*
-				 * One report per tick. The image falls from the reload
-				 * at 0x7e66 straight into the minimum search at 0x7e68;
-				 * any other due entry waits for the next tick, which the
-				 * 100..227 ms reload schedules. Without this break
-				 * (missing until round 577) every due entry reported in
-				 * the same tick.
-				 */
-				break;
-			}else{
-				pEntry->reportsLeft = 1;
-			}
-		}
-	}
-
-	u32 next = 0xFFFFFFFF;
-	for(u8 i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
-		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
-		/* Read once into a local. It reads no better than the obvious
-		 * `next > pEntry->reportCntMs', but it is what the firmware was
-		 * compiled from: with the field read twice the function comes out 416
-		 * bytes, with it read once it comes out 408 -- the firmware's exact
-		 * size. Reading an unaligned u32 is four instructions here, so where
-		 * the source puts the read decides the register pressure. */
-		u32 cnt = pEntry->reportCntMs;
-		if(pEntry->used && (next > cnt)){
-			next = cnt;
-		}
-	}
-
+	next = reportNextMs();
 	if(next == 0){
 		next = (drv_u32Rand() & 127) + 100;
 	}
 
 	return next;
 }
-
-/* The staggering applied the first time an entry is started: 2887..6981 ms. */
-#define REPORT_START_JITTER_BASE   2886
-#define REPORT_START_JITTER_MASK   0xfff
-
-/* How often the reporting timer runs. */
-#define REPORT_TICK_MS             100
 
 /*
  * Stop the attribute-reporting tick. app_task calls it, so it is never inlined
@@ -484,56 +490,115 @@ void zcl_reportingTimerStop(void)
 }
 
 /*
- * Arm one entry, and stagger it.
+ * The delay from a change of the entry's attribute to its report: the
+ * minimum interval, then
  *
- * The interval is the configured minimum in milliseconds. What makes this
- * function interesting is the second half: the first time an entry is started
- * its countdown is thrown away and replaced with a random 2887 to 6981 ms, so
- * that a device which comes up with a dozen configured attributes does not
- * report all of them in the same millisecond. lastCmdUnicast is then set to 1,
- * and every later start keeps the exact interval.
- *
- * That the same field carries an addressing mode elsewhere is not a conflict:
- * zero means "group, or broadcast, or never addressed", and an entry that has
- * never been addressed is exactly the one that should be jittered.
- *
- * The range is not a guess. The jitter is drv_u32Rand() masked to twelve bits
- * -- the firmware shifts left 20 and back -- rejected while zero, so 1..4095,
- * added to the literal 2886 at 0x7800.
+ *   - after a group or broadcast command (lastCmdUnicast clear; also the
+ *     case for an entry just added), a random 50..500 ms more. The flag is
+ *     then set, so only the first change after such a command is delayed;
+ *   - for On/Off, nothing more: with a minimum interval of zero the report
+ *     goes out on the next main-loop pass;
+ *   - for anything else, at least one 100 ms poll period, plus a random
+ *     0..100 ms so that outlets switched together do not report on the same
+ *     tick.
  */
-void reportAttrEntryStart(reportCfgInfo_t *pEntry)
+static u32 reportChangeDelayMs(reportCfgInfo_t *pEntry)
 {
-	pEntry->reportsLeft = 1;
-	pEntry->reportCntMs = pEntry->minInterval * 1000;
+	u32 ms = pEntry->minInterval * 1000;
 
 	if(!pEntry->lastCmdUnicast){
-		u32 jitter;
-
-		do{
-			jitter = drv_u32Rand() & REPORT_START_JITTER_MASK;
-		}while(jitter == 0);
-
-		pEntry->reportCntMs = REPORT_START_JITTER_BASE + jitter;
+		ms += REPORT_GROUP_DELAY_MIN_MS + (drv_u32Rand() % REPORT_GROUP_DELAY_SPAN_MS);
 		pEntry->lastCmdUnicast = 1;
+	}else if(!reportIsOnOff(pEntry)){
+		if(ms < REPORT_TICK_MS){
+			ms = REPORT_TICK_MS;
+		}
+		ms += drv_u32Rand() % (REPORT_TICK_JITTER_MS + 1);
 	}
 
-	swTimerStart(&zclReportingTimer, REPORT_TICK_MS);
+	return ms;
 }
 
 /*
- * 0x7fa8: arm every configured entry at once. app_afterJoinCb calls it five
- * seconds after the network comes up, which is what staggers the first round of
- * reports -- reportAttrEntryStart gives each entry its random 2887-6981 ms
- * start, so a device with a dozen attributes does not report all of them in the
- * same millisecond.
+ * The entry's attribute has changed: owe a report. If one is already owed its
+ * deadline stands, so a value that keeps changing is not put off; otherwise
+ * the report is due after reportChangeDelayMs. Either way the timer is made
+ * to fire by the deadline.
+ */
+void reportAttrEntryStart(reportCfgInfo_t *pEntry)
+{
+	u8 i = reportEntryIdx(pEntry);
+
+	reportCatchUp();
+
+	if(!reportPending[i]){
+		reportDueMs[i] = reportChangeDelayMs(pEntry);
+		reportPending[i] = 1;
+	}
+
+	reportTimerArm(reportDueMs[i]);
+}
+
+/*
+ * The entry's configuration has just changed (or it was just added): its
+ * maximum-interval deadline starts again from the new maximum interval, and a
+ * report already owed is brought forward to the new minimum interval if that
+ * is sooner, so the new intervals apply at once.
+ */
+void reportAttrEntryRestart(reportCfgInfo_t *pEntry)
+{
+	u8 i = reportEntryIdx(pEntry);
+	u32 minMs = pEntry->minInterval * 1000;
+
+	reportCatchUp();
+
+	pEntry->reportCntMs = reportMaxIntervalMs(pEntry);
+
+	if(reportPending[i] && (reportDueMs[i] > minMs)){
+		reportDueMs[i] = minMs;
+	}
+
+	reportTimerArm(pEntry->reportCntMs);
+}
+
+/*
+ * Arm every configured entry at once. app_afterJoinCb calls it five seconds
+ * after the network comes up. Each entry's maximum-interval deadline starts
+ * from its maximum interval, and each owes a first report: after a random
+ * 2887..6981 ms for an entry with lastCmdUnicast clear (which is then set),
+ * so that a device with a dozen attributes, or many devices joining at once,
+ * do not report in the same millisecond; after reportChangeDelayMs for the
+ * others.
  */
 void reportAttrStartAll(void)
 {
 	u8 i;
 
+	reportCatchUp();
+
 	for(i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
-		if(reportingTab.reportCfgInfo[i].used){
-			reportAttrEntryStart(&reportingTab.reportCfgInfo[i]);
+		reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
+
+		if(!pEntry->used){
+			continue;
+		}
+
+		pEntry->reportCntMs = reportMaxIntervalMs(pEntry);
+		reportPending[i] = 0;
+
+		if(!pEntry->lastCmdUnicast){
+			u32 jitter;
+
+			do{
+				jitter = drv_u32Rand() & REPORT_START_JITTER_MASK;
+			}while(jitter == 0);
+
+			pEntry->lastCmdUnicast = 1;
+			reportDueMs[i] = REPORT_START_JITTER_BASE + jitter;
+			reportPending[i] = 1;
+			reportTimerArm(reportDueMs[i]);
+		}else{
+			reportAttrEntryStart(pEntry);
 		}
 	}
 }
@@ -551,7 +616,7 @@ void reportAttrStartAll(void)
  * bytes are checked; strings and wider types report on the interval alone
  * (and when the application calls zcl_reportAttrChanged). When a report is
  * due the current value is copied into prevData, capped at the eight bytes
- * prevData holds, and the entry is restarted so the report goes out.
+ * prevData holds, and reportAttrEntryStart schedules the report.
  *
  * One thing to note about the failure path: when zcl_findAttribute cannot find
  * the attribute this **returns** rather than moving to the next entry, so a
@@ -608,6 +673,8 @@ void reportAttrChangeCheck(void)
  *
  * The clear only runs on failure. A successful load has already filled the
  * table, and wiping it afterwards would throw away exactly what was just read.
+ * The countdown saved with each entry is stale, so every entry in use starts
+ * its maximum-interval deadline afresh.
  */
 void zcl_reportingTabInit(void)
 {
@@ -618,6 +685,13 @@ void zcl_reportingTabInit(void)
 
 		for(i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
 			zcl_reportCfgInfoEntryClear(&reportingTab.reportCfgInfo[i]);
+		}
+	}
+
+	for(i = 0; i < ZCL_REPORTING_TABLE_NUM; i++){
+		if(reportingTab.reportCfgInfo[i].used){
+			reportingTab.reportCfgInfo[i].reportCntMs =
+				reportMaxIntervalMs(&reportingTab.reportCfgInfo[i]);
 		}
 	}
 }
@@ -649,7 +723,8 @@ u8 reportAttrActiveNumGet(void)
 }
 
 /*
- * 0x7fe0: an attribute has changed, so bring its report forward.
+ * 0x7fe0: an attribute has changed, so owe a report of it
+ * (reportAttrEntryStart).
  *
  * The search matches on all four of endpoint, cluster and attribute, and stops
  * at the **first** entry that matches -- it returns after starting one, rather

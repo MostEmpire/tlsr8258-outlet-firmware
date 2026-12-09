@@ -17,13 +17,16 @@
  * Against the SDK: four bytes appear at the front, minIntCnt and maxIntCnt are
  * gone from the middle, and `used' moves up from the end to +20. The SDK's
  * per-entry countdown is therefore not how this build times reports. What
- * replaced it is the u32 at +0: a countdown in *milliseconds*, decremented by
- * however long has actually elapsed and reloaded with maxInterval * 1000 when
- * it reaches zero. The tick that does this is at 0x7d30 -- see zcl_reporting.c.
- * The three bytes after `used' are read off the same tick: +21 takes
- * zcl_seqNum - 1 after each report, +22 has to be non-zero for a report to go
- * out at all and is decremented each time, and +23 is only ever cleared, by
- * zcl_reportCfgInfoEntryUpdate when an entry is added.
+ * replaced it is the u32 at +0: a countdown in *milliseconds* to the entry's
+ * maximum-interval report, decremented by however long has actually elapsed
+ * and reloaded with maxInterval * 1000 after each report -- see
+ * zcl_reporting.c, which keeps the rest of the reporting state (the deadline
+ * of a report owed for a change) in arrays beside the table. Of the three
+ * bytes after `used', +21 takes zcl_seqNum - 1 after each report, +22 is not
+ * used by this build's reporting code, and +23 is described below.
+ *
+ * The table is also the NV record (zcl_reporting_nv.c), so this layout is
+ * fixed.
  */
 
 /*
@@ -52,7 +55,7 @@
 #define REPORTABLE_CHANGE_MAX_ANALOG_SIZE    8
 
 typedef struct {
-	u32 reportCntMs;        /* +0  ms until the next report; see zcl_reporting.c */
+	u32 reportCntMs;        /* +0  ms until the maximum-interval report      */
 	u16 profileID;          /* +4  */
 	u16 clusterID;          /* +6  */
 	u16 attrID;             /* +8  */
@@ -64,7 +67,7 @@ typedef struct {
 	u8  dataType;           /* +19 */
 	u8  used;               /* +20 SDK has this last                         */
 	u8  lastSeqNum;         /* +21 sequence number of the last report sent    */
-	u8  reportsLeft;        /* +22 must be non-zero to report; counts down    */
+	u8  reportsLeft;        /* +22 not used                                   */
 	u8  lastCmdUnicast;     /* +23 set when the last ZCL command to reach this
 	                         * endpoint was addressed *to it* -- any destination
 	                         * address mode but group (mode 1), so mode 0 counts
@@ -78,15 +81,13 @@ typedef struct {
 	                         * sbcs r0,r3' in the image -- and passes 0 outright
 	                         * for a broadcast.
 	                         *
-	                         * Named twice before on partial evidence and wrong
-	                         * both times: skipStartJitter (round 123, from the
-	                         * one reader) and lastCmdAddrMode (round 137, from
-	                         * a half-decoded setter). The reader still fits --
-	                         * reportAttrEntryStart gives the random 2887-6981ms
-	                         * start only while this is clear -- and now reads
-	                         * sensibly: an endpoint nobody has addressed
-	                         * directly gets its reports spread out, one that has
-	                         * been keeps the exact interval. */
+	                         * The reporting code reads it when a report is
+	                         * owed (zcl_reporting.c): while it is clear --
+	                         * after group or broadcast traffic, or for an
+	                         * entry just added -- the report gets a random
+	                         * 50-500 ms on top of the minimum interval, or
+	                         * 2887-6981 ms when every entry is started after
+	                         * joining, and the flag is then set. */
 	u8  reportableChange[REPORTABLE_CHANGE_MAX_ANALOG_SIZE];   /* +24 */
 	u8  prevData[REPORTABLE_CHANGE_MAX_ANALOG_SIZE];           /* +32 */
 } reportCfgInfo_t;          /* 40 bytes; the SDK's is 37 */
@@ -134,11 +135,15 @@ void zcl_reportCfgInfoEntryUpdate(reportCfgInfo_t *pEntry, u8 endPoint,
                                   u16 profileId, u16 clusterId,
                                   zclCfgReportRec_t *pCfgReportRec);
 void zcl_reportCfgInfoEntryClear(reportCfgInfo_t *pEntry);
+u8   zcl_reportCfgInfoEntryChanged(reportCfgInfo_t *pOld,
+                                   reportCfgInfo_t *pEntry);
 
 /* zcl_reporting.c: the reporting tick, zclReportingTimer's swTimerTab
- * callback, and the stop app_task calls. */
+ * callback, the stop app_task calls, and the restart of an entry whose
+ * configuration changed. */
 s32  reportAttrTimerCb(void *arg);
 void zcl_reportingTimerStop(void);
+void reportAttrEntryRestart(reportCfgInfo_t *pEntry);
 
 #include "zcl_types.h"          /* zclAttrInfo_t */
 
