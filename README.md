@@ -3,13 +3,115 @@
 I found a cheap Chinese Zigbee smart Outlet on Aliexpress and bought a few pieces. Unfortunately, after several days of use (roughly 3 days),
 after a power-cycle, they got bricked one after another. I realized it is a firmware problem, so I dumped the firmware and this is the full reconstruction of the firmware file.
 
-This repository contains two branches. First one (`factory-original`) contains source code that produces functionally equivalent build of the firmware, and the other contains a patched version. You can build the patched version. or flash it directly onto the chip to have an operational device.
-If a forced linker placement would be used, the binary output would be 76.5% Byte-identical to what was originally dumped from the chip, which is
-close enough.
+This repository contains two branches. First one (`factory-original`) contains source code that produces functionally equivalent build of the firmware. If a forced linker placement would be used, the binary output would be 76.5% Byte-identical to what was originally dumped from the chip, which is close enough. The other branch (`master`) contains a patched version. You can build the patched version, or flash it directly onto the chip to have an operational device.
 
-Source for the Zigbee smart-outlet firmware (Telink TLSR825x, TC32 core),
-buildable with CMake or with a single Python script. Both builds produce the
-same `firmware.bin`; its SHA-256 is in `firmware.sha256`.
+Source for the Zigbee smart-outlet firmware (Telink TLSR825x, TC32 core) is buildable
+both with CMake or with a single Python script. Both builds produce the same `firmware.bin`
+and its SHA-256 is in `firmware.sha256`.
+
+The listing on aliexpress, with price before the EU Aliexpress "3€" screw-up regulation:
+
+![The outlet as offered on AliExpress](docs/images/aliexpress-offer.png)
+
+This is what arrived:
+
+![The outlet and its box (Zigbee EU Plug 16A, Z-EU-CZ-16A)](docs/images/outlet.jpg)
+
+# How to start
+
+## Hardware and programming
+
+1. Make sure you have a compatible product (with TLSR8253 (or TLSR825x)), ideally if the board looks like this:
+
+Front view:
+
+![The outlet's board, front: TLSR8253 Zigbee chip, BL0937 power meter, AMS1117 regulator](docs/images/board-front.jpg)
+
+2. You need to have a Telink programmer.
+
+You can use my clone developed for this purpose (https://github.com/MostEmpire/telink-opensource-debugger)
+or you can use another one of your choice.
+
+3. Wire the board to the programmer. In this picture:
+
+Red - 3.3V\
+Black - GND\
+Yellow - Bi-directional data (SWS)
+
+![The outlet's board connected to the STM32 board used as the SWire programmer](docs/images/programming-setup.jpg)
+
+![Programming wires soldered to the outlet's board](docs/images/programming-wiring.jpg)
+
+The diagram is as follows:
+
+![Wiring diagram: PC to the STM32 programmer over USB, programmer to the outlet's board over SWS, 3.3 V and GND](docs/images/programming-diagram.png)
+
+## 4. Pre-build step 1/2 - Getting the source
+
+4.1. Now, the software side. Clone this repository with linked dependency repositories:
+
+```
+git clone --recurse-submodules https://github.com/MostEmpire/telink-opensource-debugger
+```
+
+Or clone this one to your machine and then type `git submodule update --init`
+(add `--recursive` only if you also want to build the libraries on their own
+from inside `external/`). The submodules are referred to by relative URLs,
+so the libraries must sit next to this repository under the same owner.
+
+## 5. Pre-build step 2/2 - Environment prerequisites
+
+5.1 You need the following software to be accessible in your environment:
+
+- Telink TC32 toolchain, **GCC 4.5.1-tc32** (part of Telink's IDE for the
+  TLSR8 series). A different compiler builds working code but not this
+  image, so the build stops on a version mismatch.
+- Python 3.8 or newer. It is needed by the CMake build as well: the post-link
+  step and the tool launcher are Python.
+- For the CMake build: CMake 3.20 or newer and Ninja (or Make).
+
+5.2 Copy `environment.example.txt` to `environment.txt` and in there, set the
+paths for your machine. An environment variable with the same name overrides this
+file (in CMake, the `-DNAME=VALUE` argument value also overrides the file).
+
+## 6. Building
+
+CMake:
+
+```
+cmake -G Ninja -S . -B build/cmake
+cmake --build build/cmake
+```
+
+Or Python:
+
+```
+python build.py              # -> build/python/firmware/firmware.bin
+python build.py --clean      # from scratch
+python build.py libzb        # one library: libzb, libdrv, libsoftfp or sdk
+```
+
+Both print the image's size, CRC and SHA-256, and compare the SHA-256 with
+`firmware.sha256`. The outputs are `firmware.elf`, `.map`, `.bin` (flash at
+offset 0) and `.hex`.
+
+Keep build directories outside `external/` and `src/`: the CMake files
+collect sources by globbing their own folders.
+
+## 7. Flashing
+
+7.1 This is the last step. If you are using my Telink programmer, open the
+GUI application, choose the serial port of the programmer, press connect,
+click on the power-target icon so that it is green (target powered), go to
+Flash tab, under write browse the bin file, keep default recipe (file offset=0,
+length=0, flash address=0x0), press progeam and wait. After successful
+verification (a green PASS should show under the loading bar), you can
+close the program, disconnect SWS and assemble back the outlet for use.
+
+![The programmer's GUI flashing firmware.bin at address 0x0 (Flash tab)](docs/images/flashing.png)
+
+
+# Other repository info
 
 ## Branches
 
@@ -62,53 +164,6 @@ repository's `cmake/compile_flags.txt`, and `external/tc32-common` and
 `external/libdrv` for every library that needs them, so the libraries'
 own `deps/` submodules are not used.
 
-## Pre-build step 1/2 - Getting the source
-
-```
-git clone --recurse-submodules <url of this repository>
-```
-
-or, after a plain clone, `git submodule update --init` (add `--recursive`
-only if you also want to build the libraries on their own from inside
-`external/`). The submodules are referred to by relative URLs, so the
-libraries must sit next to this repository under the same owner.
-
-## Pre-build step 2/2 - Environment prerequisites
-
-- Telink TC32 toolchain, **GCC 4.5.1-tc32** (part of Telink's IDE for the
-  TLSR8 series). A different compiler builds working code but not this
-  image, so the build stops on a version mismatch.
-- Python 3.8 or newer. It is needed by the CMake build as well: the post-link
-  step and the tool launcher are Python.
-- For the CMake build: CMake 3.20 or newer and Ninja (or Make).
-
-Copy `environment.example.txt` to `environment.txt` and set the paths for
-your machine. An environment variable with the same name overrides the file
-(for CMake, so does `-DNAME=VALUE`).
-
-## Building
-
-CMake:
-
-```
-cmake -G Ninja -S . -B build/cmake
-cmake --build build/cmake
-```
-
-Python:
-
-```
-python build.py              # -> build/python/firmware/firmware.bin
-python build.py --clean      # from scratch
-python build.py libzb        # one library: libzb, libdrv, libsoftfp or sdk
-```
-
-Both print the image's size, CRC and SHA-256, and compare the SHA-256 with
-`firmware.sha256`. The outputs are `firmware.elf`, `.map`, `.bin` (flash at
-offset 0) and `.hex`.
-
-Keep build directories outside `external/` and `src/`: the CMake files
-collect sources by globbing their own folders.
 
 ## How the pieces link
 
